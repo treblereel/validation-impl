@@ -16,8 +16,12 @@ public class DecimalMaxValidator {
             return inclusive ? d <= max : d < max;
         }
         if (value instanceof CharSequence) {
-            double d = Double.parseDouble(value.toString());
-            return inclusive ? d <= max : d < max;
+            try {
+                double d = Double.parseDouble(value.toString());
+                return inclusive ? d <= max : d < max;
+            } catch (NumberFormatException e) {
+                return false; // Invalid numeric string
+            }
         }
         return true;
     }

@@ -16,8 +16,12 @@ public class DecimalMinValidator {
             return inclusive ? d >= min : d > min;
         }
         if (value instanceof CharSequence) {
-            double d = Double.parseDouble(value.toString());
-            return inclusive ? d >= min : d > min;
+            try {
+                double d = Double.parseDouble(value.toString());
+                return inclusive ? d >= min : d > min;
+            } catch (NumberFormatException e) {
+                return false; // Invalid numeric string
+            }
         }
         return true;
     }

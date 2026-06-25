@@ -29,4 +29,19 @@ class DecimalMinValidatorTest {
         v.initialize("0", true);
         assertTrue(v.isValid(null));
     }
+
+    @Test void validCharSequenceReturnsTrue() {
+        DecimalMinValidator v = new DecimalMinValidator();
+        v.initialize("10.5", true);
+        assertTrue(v.isValid("11.0"));
+        assertTrue(v.isValid("10.5"));
+    }
+
+    @Test void invalidCharSequenceReturnsFalse() {
+        DecimalMinValidator v = new DecimalMinValidator();
+        v.initialize("10.5", true);
+        assertFalse(v.isValid("abc"));
+        assertFalse(v.isValid("not-a-number"));
+        assertFalse(v.isValid("12.34.56"));
+    }
 }

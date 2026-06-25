@@ -17,4 +17,20 @@ class DigitsValidatorTest {
     @Test void zeroReturnsTrue() { assertTrue(validator.isValid(0)); }
     @Test void stringInputReturnsTrue() { assertTrue(validator.isValid("12.34")); }
     @Test void nonNumberReturnsTrue() { assertTrue(validator.isValid(new Object())); }
+
+    @Test void scientificNotationLargeNumber() {
+        // 1.0E6 = 1000000, which has 7 integer digits, exceeds limit of 3
+        assertFalse(validator.isValid(1.0e6));
+    }
+
+    @Test void scientificNotationWithinLimits() {
+        validator.initialize(10, 2);
+        // 1.0E2 = 100.0, which has 3 integer digits, within limit of 10
+        assertTrue(validator.isValid(1.0e2));
+    }
+
+    @Test void extremeScientificNotation() {
+        // Very large number that stays in scientific notation
+        assertFalse(validator.isValid(1.0e100));
+    }
 }
