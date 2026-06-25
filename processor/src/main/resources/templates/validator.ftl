@@ -1,5 +1,8 @@
 <#-- processor/src/main/resources/templates/validator.ftl -->
+<#if packageName?has_content>
 package ${packageName};
+
+</#if>
 
 import java.util.HashSet;
 import java.util.Set;

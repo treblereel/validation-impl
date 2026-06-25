@@ -125,7 +125,7 @@ public class ValidatableGenerator {
 
             constraints.add(new ConstraintInfo(
                     mapping.validatorSimpleName, mapping.validatorPackage,
-                    messageTemplate, initArgs));
+                    escapeJavaString(messageTemplate), initArgs));
         }
 
         return constraints;

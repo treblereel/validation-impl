@@ -81,7 +81,7 @@ class FullBeanValidatorTest {
     }
 
     @Test
-    void multipleConstraintsOnOnePropertyAllFire() {
+    void multipleConstraintsEvaluateIndependently() {
         FullBean bean = new FullBean();
         bean.setTitle("Title");
         bean.setAuthor("Author");
