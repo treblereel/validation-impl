@@ -17,11 +17,15 @@ import java.util.*;
 public class ValidationProcessor extends AbstractProcessor {
 
     private AptContext context;
+    private ValidatableGenerator validatableGenerator;
+    private ValidatorFactoryGenerator factoryGenerator;
 
     @Override
     public synchronized void init(ProcessingEnvironment processingEnv) {
         super.init(processingEnv);
         this.context = new AptContext(processingEnv);
+        this.validatableGenerator = new ValidatableGenerator(context);
+        this.factoryGenerator = new ValidatorFactoryGenerator(context);
     }
 
     @Override
@@ -42,7 +46,7 @@ public class ValidationProcessor extends AbstractProcessor {
             }
             TypeElement typeElement = (TypeElement) element;
             validatableBeans.add(typeElement);
-            new ValidatableGenerator(context).generate(typeElement);
+            validatableGenerator.generate(typeElement);
         }
 
         for (Element element : roundEnv.getElementsAnnotatedWith(
@@ -53,7 +57,7 @@ public class ValidationProcessor extends AbstractProcessor {
                         "@ValidatorFactory can only be applied to interfaces", element);
                 continue;
             }
-            new ValidatorFactoryGenerator(context).generate((TypeElement) element, validatableBeans);
+            factoryGenerator.generate((TypeElement) element, validatableBeans);
         }
 
         return false;

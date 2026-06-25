@@ -10,10 +10,12 @@ public class ConstraintValidatorRegistry {
         public final List<String> initParameterNames;
 
         ConstraintMapping(String validatorSimpleName, String validatorPackage,
-                          List<String> initParameterNames) {
+                          String... initParams) {
             this.validatorSimpleName = validatorSimpleName;
             this.validatorPackage = validatorPackage;
-            this.initParameterNames = initParameterNames;
+            this.initParameterNames = initParams.length > 0
+                    ? Collections.unmodifiableList(Arrays.asList(initParams))
+                    : Collections.emptyList();
         }
     }
 
@@ -43,8 +45,7 @@ public class ConstraintValidatorRegistry {
 
     private static void register(String annotationFqn, String validatorSimpleName,
                                   String... initParams) {
-        MAPPINGS.put(annotationFqn, new ConstraintMapping(validatorSimpleName, PKG,
-                initParams.length > 0 ? Arrays.asList(initParams) : Collections.emptyList()));
+        MAPPINGS.put(annotationFqn, new ConstraintMapping(validatorSimpleName, PKG, initParams));
     }
 
     public static ConstraintMapping getMapping(String annotationQualifiedName) {

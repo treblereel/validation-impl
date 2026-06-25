@@ -7,7 +7,10 @@ public class MaxValidator {
 
     public boolean isValid(Object value) {
         if (value == null) return true;
-        if (value instanceof Number) return ((Number) value).longValue() <= max;
+        if (value instanceof Number) {
+            double val = ((Number) value).doubleValue();
+            return val <= max;
+        }
         return true;
     }
 }
