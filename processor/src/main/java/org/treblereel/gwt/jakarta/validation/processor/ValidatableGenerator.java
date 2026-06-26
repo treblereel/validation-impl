@@ -1,3 +1,19 @@
+/*
+ * Copyright © 2026 Treblereel
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package org.treblereel.gwt.jakarta.validation.processor;
 
 import freemarker.template.Configuration;
@@ -5,6 +21,8 @@ import freemarker.template.Template;
 
 import javax.annotation.processing.Filer;
 import javax.lang.model.element.*;
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.tools.Diagnostic;
 import javax.tools.JavaFileObject;
@@ -25,7 +43,6 @@ public class ValidatableGenerator {
 
     public void generate(TypeElement beanElement) {
         BeanInfo beanInfo = buildBeanInfo(beanElement);
-        if (beanInfo.getProperties().isEmpty()) return;
 
         try {
             Map<String, Object> model = new HashMap<>();
@@ -64,7 +81,9 @@ public class ValidatableGenerator {
             VariableElement field = (VariableElement) enclosed;
 
             List<ConstraintInfo> constraints = extractConstraints(field);
-            if (constraints.isEmpty()) continue;
+            boolean cascaded = hasValidAnnotation(field);
+
+            if (constraints.isEmpty() && !cascaded) continue;
 
             String fieldName = field.getSimpleName().toString();
             String getterName = findGetter(element, fieldName, field.asType());
@@ -76,11 +95,66 @@ public class ValidatableGenerator {
                 continue;
             }
 
+            String cascadedValidatorFqn = null;
+            if (cascaded) {
+                TypeElement fieldTypeElement = asTypeElement(field.asType());
+                if (fieldTypeElement != null) {
+                    String pkg = context.getProcessingEnv().getElementUtils()
+                            .getPackageOf(fieldTypeElement).getQualifiedName().toString();
+                    String simple = fieldTypeElement.getSimpleName().toString();
+                    cascadedValidatorFqn = pkg.isEmpty()
+                            ? simple + "Validator"
+                            : pkg + "." + simple + "Validator";
+                }
+            }
+
+            String returnType;
+            if (cascaded) {
+                TypeElement fieldTypeElement = asTypeElement(field.asType());
+                returnType = fieldTypeElement != null
+                        ? fieldTypeElement.getQualifiedName().toString()
+                        : field.asType().toString();
+            } else {
+                returnType = field.asType().toString();
+            }
+
             properties.add(new PropertyInfo(fieldName, getterName,
-                    field.asType().toString(), constraints));
+                    returnType, constraints, cascaded, cascadedValidatorFqn));
         }
 
         return new BeanInfo(element, packageName, simpleName, properties);
+    }
+
+    Set<TypeElement> collectCascadedTypes(TypeElement element) {
+        Set<TypeElement> result = new LinkedHashSet<>();
+        for (Element enclosed : element.getEnclosedElements()) {
+            if (enclosed.getKind() != ElementKind.FIELD) continue;
+            if (hasValidAnnotation(enclosed)) {
+                TypeElement fieldType = asTypeElement(enclosed.asType());
+                if (fieldType != null) {
+                    result.add(fieldType);
+                }
+            }
+        }
+        return result;
+    }
+
+    private boolean hasValidAnnotation(Element element) {
+        for (AnnotationMirror am : element.getAnnotationMirrors()) {
+            if (am.getAnnotationType().toString().equals("jakarta.validation.Valid")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private TypeElement asTypeElement(TypeMirror typeMirror) {
+        if (typeMirror.getKind() != TypeKind.DECLARED) return null;
+        Element element = ((DeclaredType) typeMirror).asElement();
+        if (element.getKind() == ElementKind.CLASS) {
+            return (TypeElement) element;
+        }
+        return null;
     }
 
     private String findGetter(TypeElement type, String fieldName, TypeMirror fieldType) {
@@ -110,25 +184,127 @@ public class ValidatableGenerator {
             ConstraintValidatorRegistry.ConstraintMapping mapping =
                     ConstraintValidatorRegistry.getMapping(annotationName);
 
-            if (mapping == null) continue;
+            if (mapping == null) {
+                mapping = discoverCustomValidator(annotation);
+                if (mapping == null) continue;
+            }
 
             String messageTemplate = getAnnotationValue(annotation, "message",
                     "{" + annotationName + ".message}");
 
+            Map<String, String> rawParams = new HashMap<>();
             List<String> initArgs = new ArrayList<>();
             for (String paramName : mapping.initParameterNames) {
                 AnnotationValue value = getAnnotationElementValue(annotation, paramName);
                 if (value != null) {
                     initArgs.add(formatAsJavaLiteral(value));
+                    rawParams.put(paramName, value.getValue().toString());
                 }
             }
 
+            String message;
+            boolean isDefaultTemplate = messageTemplate.startsWith("{") && messageTemplate.endsWith("}");
+            if (isDefaultTemplate) {
+                message = DefaultConstraintMessages.resolve(annotationName, rawParams);
+            } else {
+                message = messageTemplate;
+            }
+
+            List<String> groups = extractGroups(annotation);
+
             constraints.add(new ConstraintInfo(
                     mapping.validatorSimpleName, mapping.validatorPackage,
-                    escapeJavaString(messageTemplate), initArgs));
+                    escapeJavaString(message), escapeJavaString(messageTemplate),
+                    initArgs, groups));
         }
 
         return constraints;
+    }
+
+    private ConstraintValidatorRegistry.ConstraintMapping discoverCustomValidator(
+            AnnotationMirror annotation) {
+        TypeElement annotationType = (TypeElement) annotation.getAnnotationType().asElement();
+
+        AnnotationMirror constraintMeta = null;
+        for (AnnotationMirror meta : annotationType.getAnnotationMirrors()) {
+            if (meta.getAnnotationType().toString().equals("jakarta.validation.Constraint")) {
+                constraintMeta = meta;
+                break;
+            }
+        }
+        if (constraintMeta == null) return null;
+
+        AnnotationValue validatedByValue = getAnnotationElementValue(constraintMeta, "validatedBy");
+        if (validatedByValue == null) return null;
+
+        @SuppressWarnings("unchecked")
+        List<? extends AnnotationValue> validators =
+                (List<? extends AnnotationValue>) validatedByValue.getValue();
+        if (validators.isEmpty()) return null;
+
+        TypeMirror validatorType = (TypeMirror) validators.get(0).getValue();
+        TypeElement validatorElement = (TypeElement) context.getProcessingEnv()
+                .getTypeUtils().asElement(validatorType);
+        if (validatorElement == null) return null;
+
+        String validatorSimpleName = validatorElement.getSimpleName().toString();
+        String validatorPackage = context.getProcessingEnv().getElementUtils()
+                .getPackageOf(validatorElement).getQualifiedName().toString();
+
+        List<String> initParamNames = findInitializeParams(validatorElement);
+
+        return new ConstraintValidatorRegistry.ConstraintMapping(
+                validatorSimpleName, validatorPackage,
+                initParamNames.toArray(new String[0]));
+    }
+
+    private List<String> findInitializeParams(TypeElement validatorElement) {
+        TypeElement annotationTypeElement = context.getProcessingEnv().getElementUtils()
+                .getTypeElement("java.lang.annotation.Annotation");
+        TypeMirror annotationTypeMirror = annotationTypeElement != null
+                ? annotationTypeElement.asType() : null;
+
+        for (Element enclosed : validatorElement.getEnclosedElements()) {
+            if (enclosed.getKind() != ElementKind.METHOD) continue;
+            ExecutableElement method = (ExecutableElement) enclosed;
+            if (!method.getSimpleName().toString().equals("initialize")) continue;
+            if (method.getParameters().isEmpty()) continue;
+
+            if (method.getParameters().size() == 1 && annotationTypeMirror != null) {
+                TypeMirror paramType = method.getParameters().get(0).asType();
+                if (context.getProcessingEnv().getTypeUtils()
+                        .isSubtype(paramType, annotationTypeMirror)) {
+                    continue;
+                }
+            }
+
+            List<String> paramNames = new ArrayList<>();
+            for (VariableElement param : method.getParameters()) {
+                paramNames.add(param.getSimpleName().toString());
+            }
+            return paramNames;
+        }
+        return Collections.emptyList();
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<String> extractGroups(AnnotationMirror annotation) {
+        AnnotationValue groupsValue = getAnnotationElementValue(annotation, "groups");
+        if (groupsValue == null) return Collections.emptyList();
+
+        List<? extends AnnotationValue> groupList =
+                (List<? extends AnnotationValue>) groupsValue.getValue();
+        if (groupList.isEmpty()) return Collections.emptyList();
+
+        List<String> groups = new ArrayList<>();
+        for (AnnotationValue gv : groupList) {
+            TypeMirror groupType = (TypeMirror) gv.getValue();
+            String fqn = groupType.toString();
+            if (!"jakarta.validation.groups.Default".equals(fqn)) {
+                groups.add(fqn);
+            }
+        }
+        return groups;
     }
 
     private String getAnnotationValue(AnnotationMirror annotation, String key,

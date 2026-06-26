@@ -6,12 +6,13 @@
 
     <groupId>org.treblereel.gwt.jakarta.validation</groupId>
     <artifactId>validation-impl</artifactId>
-    <version>1.0-SNAPSHOT</version>
+    <version>0.4</version>
     <packaging>pom</packaging>
 
     <modules>
         <module>common</module>
         <module>processor</module>
+        <module>tests</module>
     </modules>
 
     <properties>
@@ -22,10 +23,17 @@
         <freemarker.version>2.3.30</freemarker.version>
         <auto.service.version>1.1.1</auto.service.version>
         <auto.common.version>1.2.2</auto.common.version>
-        <jakarta.validation.api.version>4.0.0.1</jakarta.validation.api.version>
+        <jakarta.validation.api.version>0.8</jakarta.validation.api.version>
 
         <maven.compiler.plugin.version>3.13.0</maven.compiler.plugin.version>
         <maven.surefire.plugin.version>3.5.6</maven.surefire.plugin.version>
+        <maven.shade.plugin.version>3.5.1</maven.shade.plugin.version>
+
+        <maven.j2cl.plugin>0.23.8</maven.j2cl.plugin>
+        <j2cl.platform.version>20260527-1</j2cl.platform.version>
+
+        <gwt.version>2.12.2</gwt.version>
+        <maven.gwt.plugin>1.3.0</maven.gwt.plugin>
     </properties>
 
     <dependencyManagement>
@@ -34,6 +42,13 @@
                 <groupId>org.junit</groupId>
                 <artifactId>junit-bom</artifactId>
                 <version>${junit.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.treblereel.j2cl.platform</groupId>
+                <artifactId>bom</artifactId>
+                <version>${j2cl.platform.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
