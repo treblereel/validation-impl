@@ -58,7 +58,10 @@ public class ExecutableValidationTestProcessor extends AbstractProcessor {
             if (!(root instanceof TypeElement type) || !isSvc(type)) {
                 continue;
             }
-            for (ExecutableElement method : ElementFilter.methodsIn(type.getEnclosedElements())) {
+            for (ExecutableElement method : ElementFilter.methodsIn(processingEnv.getElementUtils().getAllMembers(type))) {
+                if (((TypeElement) method.getEnclosingElement()).getQualifiedName().contentEquals("java.lang.Object")) {
+                    continue;
+                }
                 if (!validation.isValidated(type, method)) {
                     continue;
                 }
