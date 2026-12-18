@@ -66,8 +66,7 @@ public class ValidatorFactoryGenerator {
             for (TypeElement bean : ordered) {
                 Map<String, String> beanModel = new HashMap<>();
                 beanModel.put("qualifiedName", bean.getQualifiedName().toString());
-                beanModel.put("validatorQualifiedName",
-                        bean.getQualifiedName().toString() + "Validator");
+                beanModel.put("validatorQualifiedName", AnnotationSupport.validatorQualifiedName(bean));
                 beans.add(beanModel);
             }
 

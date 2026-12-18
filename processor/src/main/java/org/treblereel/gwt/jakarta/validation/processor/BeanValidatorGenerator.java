@@ -42,7 +42,7 @@ import java.util.regex.Pattern;
  * <p>Anything the generated code cannot honour is reported as a compile error rather than
  * skipped: a validator that silently ignores a constraint reports invalid beans as valid.
  */
-public class ValidatableGenerator {
+public class BeanValidatorGenerator {
 
     private static final Set<String> COMMON_ATTRIBUTES = Set.of("message", "groups", "payload");
     private static final Set<String> CONTAINER_TYPES = Set.of(
@@ -58,7 +58,7 @@ public class ValidatableGenerator {
     /** Package of the bean being processed, where its validator is generated. */
     private String currentPackage;
 
-    public ValidatableGenerator(AptContext context) {
+    public BeanValidatorGenerator(AptContext context) {
         this.context = context;
         this.annotations = new AnnotationSupport(context.getProcessingEnv());
         this.freemarkerConfig = new Configuration(Configuration.VERSION_2_3_30);
@@ -68,21 +68,24 @@ public class ValidatableGenerator {
 
     /** Generates the validator; returns false when the bean was rejected or generation failed. */
     public boolean generate(TypeElement beanElement) {
+        // Already generated in an earlier round, or shipped by a library built with this processor.
+        if (validatorExists(beanElement)) {
+            return true;
+        }
         BeanInfo beanInfo = buildBeanInfo(beanElement);
         if (beanInfo == null) {
             return false;
         }
 
         try {
+            String validatorName = AnnotationSupport.validatorSimpleName(beanElement);
+            String qualifiedName = AnnotationSupport.validatorQualifiedName(beanElement);
+
             Map<String, Object> model = new HashMap<>();
             model.put("packageName", beanInfo.getPackageName());
-            model.put("beanName", beanInfo.getSimpleName());
+            model.put("beanType", beanElement.getQualifiedName().toString());
+            model.put("validatorName", validatorName);
             model.put("properties", beanInfo.getProperties());
-
-            String validatorName = beanInfo.getSimpleName() + "Validator";
-            String qualifiedName = beanInfo.getPackageName().isEmpty()
-                    ? validatorName
-                    : beanInfo.getPackageName() + "." + validatorName;
 
             Filer filer = env().getFiler();
             JavaFileObject sourceFile = filer.createSourceFile(qualifiedName, beanElement);
@@ -108,9 +111,10 @@ public class ValidatableGenerator {
 
         currentPackage = packageName;
 
-        if (element.getNestingKind() != NestingKind.TOP_LEVEL) {
-            error("Nested classes are not supported as validated beans yet; move '"
-                    + simpleName + "' to a top-level class", element);
+        String unreachable = AnnotationSupport.unreachableReason(element);
+        if (unreachable != null) {
+            error("Validation is not supported for " + unreachable + ": '" + simpleName
+                    + "' cannot be referenced from a generated validator", element);
         }
         if (hasAnnotation(element, AnnotationSupport.GROUP_SEQUENCE)) {
             error("Redefining the default group with @GroupSequence is not supported yet", element);
@@ -186,9 +190,7 @@ public class ValidatableGenerator {
                 return null;
             }
             TypeElement target = cascade.target();
-            String pkg = packageOf(target);
-            String validator = target.getSimpleName() + "Validator";
-            cascadedValidatorFqn = pkg.isEmpty() ? validator : pkg + "." + validator;
+            cascadedValidatorFqn = AnnotationSupport.validatorQualifiedName(target);
             returnType = target.getQualifiedName().toString();
             cascadeKind = cascade.kind();
         }
@@ -257,6 +259,12 @@ public class ValidatableGenerator {
             if (!(member instanceof ExecutableElement executable)) {
                 continue;
             }
+            // A record copies its components' annotations to the implicit canonical constructor and
+            // accessors (and compact-constructor parameters); only the fields count for those.
+            if (type.getKind() == ElementKind.RECORD
+                    && (!isExplicit(executable) || isPropagatedAccessor(type, executable))) {
+                continue;
+            }
             // Report inherited members on the bean: their own source may not be part of this compilation.
             Element where = type.equals(bean) ? executable : bean;
             String origin = type.equals(bean) ? "" : " (" + type.getQualifiedName() + "." + executable.getSimpleName() + ")";
@@ -264,7 +272,8 @@ public class ValidatableGenerator {
                 error("Constraints on methods are not supported; annotate the field instead" + origin, where);
             }
             for (VariableElement parameter : executable.getParameters()) {
-                if (annotations.hasConstraintOrValid(parameter)) {
+                if (annotations.hasConstraintOrValid(parameter)
+                        && (type.getKind() != ElementKind.RECORD || isExplicit(parameter))) {
                     error("Method and constructor parameter constraints are not supported" + origin,
                             type.equals(bean) ? parameter : bean);
                 }
@@ -354,12 +363,12 @@ public class ValidatableGenerator {
         TypeElement target = (TypeElement) declared.asElement();
         String pkg = packageOf(target);
         String what = kind.equals("BEAN") ? "" : "elements of ";
-        if (target.getKind() != ElementKind.CLASS) {
+        if (!AnnotationSupport.isBeanKind(target)) {
             return rejectCascade(field, report, what + target.getKind().toString().toLowerCase(Locale.ROOT) + " types");
         } else if (pkg.startsWith("java.") || pkg.startsWith("javax.")) {
             return rejectCascade(field, report, what + "JDK types");
-        } else if (target.getNestingKind() != NestingKind.TOP_LEVEL) {
-            return rejectCascade(field, report, what + "nested classes");
+        } else if (AnnotationSupport.unreachableReason(target) != null) {
+            return rejectCascade(field, report, what + AnnotationSupport.unreachableReason(target));
         }
         return new Cascade(kind, target);
     }
@@ -782,7 +791,50 @@ public class ValidatableGenerator {
                 return method;
             }
         }
+        if (type.getKind() == ElementKind.RECORD) {
+            for (ExecutableElement method : ElementFilter.methodsIn(type.getEnclosedElements())) {
+                if (method.getParameters().isEmpty() && method.getSimpleName().contentEquals(fieldName)) {
+                    return method;
+                }
+            }
+        }
         return null;
+    }
+
+    /**
+     * A component accessor whose annotations all come from the record component. Constraints do
+     * not target record components, so javac copies them to the component's field and accessor:
+     * the field is what gets validated.
+     */
+    private static boolean isPropagatedAccessor(TypeElement record, ExecutableElement method) {
+        for (javax.lang.model.element.RecordComponentElement component : record.getRecordComponents()) {
+            if (!method.equals(component.getAccessor())) {
+                continue;
+            }
+            java.util.Set<String> onField = new HashSet<>();
+            for (VariableElement field : ElementFilter.fieldsIn(record.getEnclosedElements())) {
+                if (field.getSimpleName().equals(component.getSimpleName())) {
+                    for (AnnotationMirror annotation : field.getAnnotationMirrors()) {
+                        onField.add(AnnotationSupport.nameOf(annotation));
+                    }
+                }
+            }
+            for (AnnotationMirror annotation : method.getAnnotationMirrors()) {
+                if (!onField.contains(AnnotationSupport.nameOf(annotation))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private boolean isExplicit(Element element) {
+        return env().getElementUtils().getOrigin(element) == javax.lang.model.util.Elements.Origin.EXPLICIT;
+    }
+
+    boolean validatorExists(TypeElement bean) {
+        return env().getElementUtils().getTypeElement(AnnotationSupport.validatorQualifiedName(bean)) != null;
     }
 
     private static String annotationDisplayName(AnnotationMirror container) {

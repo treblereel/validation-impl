@@ -17,9 +17,7 @@
 package org.treblereel.gwt.jakarta.validation.processor.beans;
 
 import jakarta.validation.constraints.*;
-import org.treblereel.gwt.jakarta.validation.Validatable;
 
-@Validatable
 public class FullBean {
     @NotNull
     private String title;

@@ -20,9 +20,18 @@ import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.AnnotationValue;
 import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
+import javax.lang.model.element.NestingKind;
+import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.WildcardType;
+import javax.lang.model.util.ElementFilter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -92,6 +101,122 @@ final class AnnotationSupport {
             }
         }
         return false;
+    }
+
+    /**
+     * True if the class is a bean: a field of the class itself (not of its superclasses) carries a
+     * Jakarta Validation annotation (a constraint, a repeated constraint container or
+     * {@code @Valid}, on the field or anywhere in its type, as in {@code List<@NotNull String>}),
+     * or a getter of the class or of an interface it implements does. Getter constraints are not
+     * supported, but such a class must be found so that it is reported rather than skipped.
+     * Constraints only on method parameters (services) do not make a bean.
+     */
+    boolean isBean(TypeElement type) {
+        for (VariableElement field : ElementFilter.fieldsIn(type.getEnclosedElements())) {
+            if (hasConstraintOrValid(field) || hasTypeUseConstraint(field.asType(), 0)) {
+                return true;
+            }
+        }
+        return declaresConstrainedGetter(type, new java.util.HashSet<>());
+    }
+
+    private boolean declaresConstrainedGetter(TypeElement type, java.util.Set<TypeElement> seen) {
+        if (!seen.add(type)) {
+            return false;
+        }
+        for (ExecutableElement method : ElementFilter.methodsIn(type.getEnclosedElements())) {
+            if (method.getParameters().isEmpty()
+                    && method.getReturnType().getKind() != javax.lang.model.type.TypeKind.VOID
+                    && !method.getModifiers().contains(Modifier.STATIC)
+                    && type.getKind() != ElementKind.RECORD
+                    && hasConstraintOrValid(method)) {
+                return true;
+            }
+        }
+        for (TypeMirror implemented : type.getInterfaces()) {
+            if (implemented instanceof DeclaredType declared
+                    && declaresConstrainedGetter((TypeElement) declared.asElement(), seen)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasTypeUseConstraint(TypeMirror type, int depth) {
+        if (type == null || depth > 8) {
+            return false;
+        }
+        for (AnnotationMirror annotation : type.getAnnotationMirrors()) {
+            if (isValid(annotation) || isConstraint(annotation) || isConstraintContainer(annotation)) {
+                return true;
+            }
+        }
+        if (type instanceof ArrayType array) {
+            return hasTypeUseConstraint(array.getComponentType(), depth + 1);
+        }
+        if (type instanceof WildcardType wildcard) {
+            return hasTypeUseConstraint(wildcard.getExtendsBound(), depth + 1)
+                    || hasTypeUseConstraint(wildcard.getSuperBound(), depth + 1);
+        }
+        if (type instanceof DeclaredType declared) {
+            for (TypeMirror argument : declared.getTypeArguments()) {
+                if (hasTypeUseConstraint(argument, depth + 1)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Simple name of the generated validator: {@code PersonValidator} for a top-level class,
+     * {@code Outer_InnerValidator} for a member class.
+     */
+    static String validatorSimpleName(TypeElement bean) {
+        StringBuilder name = new StringBuilder(bean.getSimpleName());
+        Element enclosing = bean.getEnclosingElement();
+        while (enclosing instanceof TypeElement outer) {
+            name.insert(0, outer.getSimpleName() + "_");
+            enclosing = outer.getEnclosingElement();
+        }
+        return name.append("Validator").toString();
+    }
+
+    static String validatorQualifiedName(TypeElement bean) {
+        String pkg = packageOf(bean);
+        String name = validatorSimpleName(bean);
+        return pkg.isEmpty() ? name : pkg + "." + name;
+    }
+
+    static String packageOf(Element element) {
+        Element e = element;
+        while (!(e instanceof PackageElement)) {
+            e = e.getEnclosingElement();
+        }
+        return ((PackageElement) e).getQualifiedName().toString();
+    }
+
+    /**
+     * Why a validator in the bean's package cannot refer to the bean, or null if it can:
+     * local, anonymous and private classes, and classes nested in a private class, are out of reach.
+     */
+    static String unreachableReason(TypeElement bean) {
+        Element e = bean;
+        while (e instanceof TypeElement type) {
+            if (type.getNestingKind() == NestingKind.LOCAL || type.getNestingKind() == NestingKind.ANONYMOUS) {
+                return "local and anonymous classes";
+            }
+            if (type.getModifiers().contains(Modifier.PRIVATE)) {
+                return "private classes";
+            }
+            e = type.getEnclosingElement();
+        }
+        return null;
+    }
+
+    /** Classes and records can be validated; interfaces, enums and annotation types cannot. */
+    static boolean isBeanKind(TypeElement type) {
+        return type.getKind() == ElementKind.CLASS || type.getKind() == ElementKind.RECORD;
     }
 
     /** Value of an attribute, falling back to its declared default. */

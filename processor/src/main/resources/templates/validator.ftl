@@ -8,19 +8,19 @@ import org.treblereel.gwt.jakarta.validation.AbstractValidator;
 import org.treblereel.gwt.jakarta.validation.PropertyPathImpl;
 import org.treblereel.gwt.jakarta.validation.ValidationContext;
 
-public class ${beanName}Validator extends AbstractValidator<${beanName}> {
+public class ${validatorName} extends AbstractValidator<${beanType}> {
 
-    public static final ${beanName}Validator INSTANCE = new ${beanName}Validator();
+    public static final ${validatorName} INSTANCE = new ${validatorName}();
 
     @Override
-    protected void doValidate(${beanName} bean, ValidationContext<?> _ctx, PropertyPathImpl _path) {
+    protected void doValidate(${beanType} bean, ValidationContext<?> _ctx, PropertyPathImpl _path) {
 <#list properties as property>
         ${property.methodName}(bean, _ctx, _path);
 </#list>
     }
 <#list properties as property>
 
-    private void ${property.methodName}(${beanName} bean, ValidationContext<?> _ctx, PropertyPathImpl _path) {
+    private void ${property.methodName}(${beanType} bean, ValidationContext<?> _ctx, PropertyPathImpl _path) {
 <#list property.constraints as constraint>
         if (<#list constraint.groups as g>_ctx.isActive(${g}.class)<#sep> || </#sep></#list>) {
             ${constraint.validatorQualifiedName} validator = new ${constraint.validatorQualifiedName}();

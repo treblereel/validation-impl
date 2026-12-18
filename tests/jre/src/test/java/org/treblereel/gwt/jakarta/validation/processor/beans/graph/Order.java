@@ -16,7 +16,6 @@
 package org.treblereel.gwt.jakarta.validation.processor.beans.graph;
 
 import jakarta.validation.Valid;
-import org.treblereel.gwt.jakarta.validation.Validatable;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -26,7 +25,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
-@Validatable
 public class Order {
 
     @Valid

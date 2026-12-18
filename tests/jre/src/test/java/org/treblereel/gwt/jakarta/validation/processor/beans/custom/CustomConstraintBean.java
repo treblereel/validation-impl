@@ -16,9 +16,7 @@
 
 package org.treblereel.gwt.jakarta.validation.processor.beans.custom;
 
-import org.treblereel.gwt.jakarta.validation.Validatable;
 
-@Validatable
 public class CustomConstraintBean {
 
     @PhoneNumber

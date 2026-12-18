@@ -65,13 +65,6 @@ class ValidatorFactoryTest {
         assertFalse(violations.isEmpty());
     }
 
-    @Test
-    void emptyBeanViaFactoryProducesNoViolations() {
-        EmptyBean bean = new EmptyBean();
-        Set<ConstraintViolation<EmptyBean>> violations =
-                TestValidatorFactoryImpl.INSTANCE.validate(bean);
-        assertTrue(violations.isEmpty());
-    }
 
     @Test
     void unknownBeanTypeThrows() {

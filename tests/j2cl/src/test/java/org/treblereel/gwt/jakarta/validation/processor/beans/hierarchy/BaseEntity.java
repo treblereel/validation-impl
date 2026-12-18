@@ -17,7 +17,7 @@ package org.treblereel.gwt.jakarta.validation.processor.beans.hierarchy;
 
 import jakarta.validation.constraints.NotNull;
 
-/** Not @Validatable itself: its constraints are validated through subclasses. */
+/** Superclass whose constraints also apply to every subclass. */
 public class BaseEntity {
 
     @NotNull

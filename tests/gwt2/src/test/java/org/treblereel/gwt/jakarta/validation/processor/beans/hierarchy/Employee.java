@@ -16,9 +16,7 @@
 package org.treblereel.gwt.jakarta.validation.processor.beans.hierarchy;
 
 import jakarta.validation.constraints.NotBlank;
-import org.treblereel.gwt.jakarta.validation.Validatable;
 
-@Validatable
 public class Employee extends BaseEntity {
 
     @NotBlank

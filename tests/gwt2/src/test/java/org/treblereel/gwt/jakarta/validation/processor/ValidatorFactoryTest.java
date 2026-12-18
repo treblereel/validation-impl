@@ -64,12 +64,6 @@ public class ValidatorFactoryTest extends GWTTestCase {
         assertFalse(violations.isEmpty());
     }
 
-    public void testEmptyBeanViaFactoryProducesNoViolations() {
-        EmptyBean bean = new EmptyBean();
-        Set<ConstraintViolation<EmptyBean>> violations =
-                TestValidatorFactoryImpl.INSTANCE.validate(bean);
-        assertTrue(violations.isEmpty());
-    }
 
     public void testUnknownBeanTypeThrows() {
         try {

@@ -12,7 +12,7 @@
     <artifactId>validation-processor</artifactId>
 
     <name>Jakarta Validation for J2CL/GWT: annotation processor</name>
-    <description>Compile-time generator of validators for @Validatable beans</description>
+    <description>Compile-time generator of validators for Jakarta Validation beans</description>
 
     <dependencies>
         <dependency>

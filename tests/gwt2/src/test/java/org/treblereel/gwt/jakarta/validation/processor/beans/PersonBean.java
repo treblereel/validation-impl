@@ -18,9 +18,7 @@ package org.treblereel.gwt.jakarta.validation.processor.beans;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
-import org.treblereel.gwt.jakarta.validation.Validatable;
 
-@Validatable
 public class PersonBean {
 
     @NotNull

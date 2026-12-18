@@ -18,9 +18,7 @@ package org.treblereel.gwt.jakarta.validation.processor.beans.groups;
 
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.groups.Default;
-import org.treblereel.gwt.jakarta.validation.Validatable;
 
-@Validatable
 public class ExplicitDefaultGroupBean {
 
     @NotNull(groups = {Default.class, CreateGroup.class})

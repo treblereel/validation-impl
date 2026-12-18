@@ -1,8 +1,8 @@
 # validation-impl
 
-Jakarta Validation for J2CL and GWT 2. An annotation processor generates a validator for every
-bean annotated with `@Validatable` at compile time, so nothing is looked up by reflection at
-runtime.
+Jakarta Validation for J2CL and GWT 2. At compile time an annotation processor generates a
+validator for every class that has a field with a Jakarta Validation annotation, so nothing is
+looked up by reflection at runtime. Beans need no marker annotation.
 
 ## Modules
 
@@ -51,7 +51,6 @@ For GWT 2, inherit the module:
 ## Usage
 
 ```java
-@Validatable
 public class Person {
     @NotBlank
     private String name;
@@ -67,11 +66,21 @@ Set<ConstraintViolation<Person>> violations = PersonValidator.INSTANCE.validate(
 // e.g. "addresses[0].street": must not be blank
 ```
 
-Each `@Validatable` bean gets a `<Bean>Validator` in the same package. Constrained fields must
-have a getter that the validator can call (public, or package-private in the same package).
+A validator is generated for:
 
-An interface annotated with `@ValidatorFactory` gets a `<Name>Impl` that dispatches to the right
-validator, including subclasses:
+- every class or record that declares a field with a constraint (built-in or custom) or `@Valid`,
+  nested classes included;
+- every class reached through a `@Valid` field.
+
+It is named `<Bean>Validator`, or `<Outer>_<Inner>Validator` for a nested class, and lives in the
+bean's package. Constrained fields must have a getter the validator can call (public, or
+package-private in the same package); records use their accessors. Private, local and anonymous
+classes cannot be referenced from a generated validator: their constraints are skipped with a
+compiler warning. Classes that only have constraints on method parameters (services, for example)
+are not treated as beans. If a library already ships `<Bean>Validator`, it is reused.
+
+An interface annotated with `@ValidatorFactory` gets a `<Name>Impl` that dispatches to the
+validators of the beans compiled together with it, subclasses first:
 
 ```java
 @ValidatorFactory

@@ -19,9 +19,7 @@ package org.treblereel.gwt.jakarta.validation.processor.beans.groups;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
-import org.treblereel.gwt.jakarta.validation.Validatable;
 
-@Validatable
 public class GroupBean {
 
     @NotNull

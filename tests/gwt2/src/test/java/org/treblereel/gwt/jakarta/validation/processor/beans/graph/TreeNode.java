@@ -17,13 +17,11 @@ package org.treblereel.gwt.jakarta.validation.processor.beans.graph;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
-import org.treblereel.gwt.jakarta.validation.Validatable;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /** Self-referencing bean: instances may form cycles. */
-@Validatable
 public class TreeNode {
 
     @NotNull

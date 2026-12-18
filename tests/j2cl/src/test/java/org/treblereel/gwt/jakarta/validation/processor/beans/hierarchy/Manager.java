@@ -16,10 +16,8 @@
 package org.treblereel.gwt.jakarta.validation.processor.beans.hierarchy;
 
 import jakarta.validation.constraints.NotNull;
-import org.treblereel.gwt.jakarta.validation.Validatable;
 
 /** Subclass of a validatable bean: the factory must pick ManagerValidator, not EmployeeValidator. */
-@Validatable
 public class Manager extends Employee {
 
     @NotNull

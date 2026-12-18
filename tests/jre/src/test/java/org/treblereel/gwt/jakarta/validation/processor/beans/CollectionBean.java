@@ -17,12 +17,10 @@
 package org.treblereel.gwt.jakarta.validation.processor.beans;
 
 import jakarta.validation.constraints.*;
-import org.treblereel.gwt.jakarta.validation.Validatable;
 
 import java.util.List;
 import java.util.Map;
 
-@Validatable
 public class CollectionBean {
 
     @NotEmpty

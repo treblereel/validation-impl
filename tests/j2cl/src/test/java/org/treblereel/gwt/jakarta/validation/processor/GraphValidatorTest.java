@@ -20,6 +20,9 @@ import com.google.j2cl.junit.apt.J2clTestInput;
 import org.junit.Test;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Path;
+import org.treblereel.gwt.jakarta.validation.processor.beans.graph.Customer;
+import org.treblereel.gwt.jakarta.validation.processor.beans.graph.CustomerValidator;
+import org.treblereel.gwt.jakarta.validation.processor.beans.graph.Customer_PhoneValidator;
 import org.treblereel.gwt.jakarta.validation.processor.beans.graph.Line;
 import org.treblereel.gwt.jakarta.validation.processor.beans.graph.Order;
 import org.treblereel.gwt.jakarta.validation.processor.beans.graph.OrderValidator;
@@ -130,5 +133,12 @@ public class GraphValidatorTest {
         } catch (IllegalArgumentException expected) {
             // expected
         }
+    }
+
+    @Test
+    public void testBeansFoundByFieldAnnotationsAndNestedBeansAreValidated() {
+        Customer customer = new Customer(null, new Customer.Phone(" "));
+        assertEquals(setOf("name", "phone.number"), paths(CustomerValidator.INSTANCE.validate(customer)));
+        assertEquals(setOf("number"), paths(Customer_PhoneValidator.INSTANCE.validate(new Customer.Phone(""))));
     }
 }
