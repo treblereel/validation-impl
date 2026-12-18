@@ -77,7 +77,7 @@ bean's package. Constrained fields must have a getter the validator can call (pu
 package-private in the same package); records use their accessors. Private, local and anonymous
 classes cannot be referenced from a generated validator: their constraints are skipped with a
 compiler warning. Classes that only have constraints on method parameters (services, for example)
-are not treated as beans. If a library already ships `<Bean>Validator`, it is reused.
+are not treated as beans, see [Method validation](#method-validation). If a library already ships `<Bean>Validator`, it is reused.
 
 ## What is supported
 
@@ -92,6 +92,37 @@ are not treated as beans. If a library already ships `<Bean>Validator`, it is re
 - Constraints inherited from superclasses.
 - `@Valid` on beans, `List`/`Set`/`Iterable`, `Map` values, arrays and `Optional`, with property
   paths such as `items[0].name` and `map[key].name`. Cycles in the object graph are detected.
+
+## Method validation
+
+Constraints and `@Valid` on the parameters and return value of a method are checked by the code
+that calls it, not by a bean validator: a framework that generates the calls of its beans' methods
+(such as the crysknife DI container) uses `ExecutableValidation` from `validation-processor`
+while it generates them:
+
+```java
+ExecutableValidation validation = new ExecutableValidation(processingEnv);
+if (validation.isValidated(bean, method)) {
+    validation.validatorFor(bean, method).ifPresent(calls -> {
+        String before = calls.parametersCall("this", List.of("p0", "p1")); // null: nothing to check
+        String after = calls.returnValueCall("this", "result");
+        // emit before ... call the method ... after
+    });
+}
+validation.writeValidators(); // once per round
+```
+
+It writes `<Bean>ExecutableValidator` next to the bean, with a static method per validated
+method that throws a `ConstraintViolationException` with paths such as `save.order.name`,
+`save.comment` and `save.<return value>`. A `@Valid` parameter is validated by the bean's own
+validator: its class must be compiled with `validation-processor`, in the same compilation or in
+its library. Only the `Default` group is validated.
+
+Constraints declared on an overridden method or an implemented interface method apply to the
+override. As the specification requires, an override must not add parameter constraints, and
+`@Valid` on the return value is declared at most once in a hierarchy; both are build errors.
+Getters (`getX()`, `isX()`) keep their property meaning and are not method-validated; static
+methods, constructor parameters and `@ValidateOnExecution` are not supported.
 
 ## Messages
 
@@ -122,8 +153,10 @@ as `{misspelled.key}`.
 
 Unsupported usages fail the build with an error rather than being silently ignored.
 
-- Constraints on methods, parameters and return values; container-element constraints such as
-  `List<@NotNull String>`.
+- Constraints on getters (annotate the field), static methods and constructor parameters;
+  container-element constraints such as `List<@NotNull String>`. Constraints on the parameters
+  and return value of other methods are validated only through
+  [method validation](#method-validation); cross-parameter constraints are not supported.
 - `@GroupSequence` and `@ConvertGroup`.
 - Repeated constraints of the same type on one field.
 - Class-level constraints, such as a custom `@PasswordsMatch` on the bean class.

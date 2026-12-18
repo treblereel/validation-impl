@@ -46,6 +46,7 @@ final class AnnotationSupport {
     static final String CONSTRAINT = "jakarta.validation.Constraint";
     static final String DEFAULT_GROUP = "jakarta.validation.groups.Default";
     static final String GROUP_SEQUENCE = "jakarta.validation.GroupSequence";
+    static final String VALIDATE_ON_EXECUTION = "jakarta.validation.executable.ValidateOnExecution";
     static final String CONVERT_GROUP = "jakarta.validation.groups.ConvertGroup";
     static final String CONSTRAINT_VALIDATOR = "jakarta.validation.ConstraintValidator";
     static final String CONSTRAINT_VALIDATOR_CONTEXT = "jakarta.validation.ConstraintValidatorContext";

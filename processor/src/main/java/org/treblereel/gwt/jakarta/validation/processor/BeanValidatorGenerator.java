@@ -135,7 +135,7 @@ public class BeanValidatorGenerator {
     }
 
     private PropertyInfo buildProperty(TypeElement bean, VariableElement field, Set<String> methodNames) {
-        checkContainerElements(field, field.asType(), true);
+        checkContainerElements(Subject.of(field), field.asType(), true);
         for (AnnotationMirror annotation : field.getAnnotationMirrors()) {
             String name = AnnotationSupport.nameOf(annotation);
             if (name.equals(AnnotationSupport.CONVERT_GROUP) || name.equals(AnnotationSupport.CONVERT_GROUP + ".List")) {
@@ -143,7 +143,7 @@ public class BeanValidatorGenerator {
             }
         }
 
-        List<ConstraintInfo> constraints = extractConstraints(field);
+        List<ConstraintInfo> constraints = extractConstraints(Subject.of(field));
         boolean cascaded = hasValidAnnotation(field);
         if (constraints.isEmpty() && !cascaded) {
             return null;
@@ -184,7 +184,7 @@ public class BeanValidatorGenerator {
         String returnType = field.asType().toString();
         String cascadeKind = null;
         if (cascaded) {
-            Cascade cascade = cascadeTarget(field, true);
+            Cascade cascade = cascadeTarget(Subject.of(field), true);
             if (cascade == null) {
                 return null;
             }
@@ -202,7 +202,7 @@ public class BeanValidatorGenerator {
         Set<TypeElement> result = new LinkedHashSet<>();
         for (VariableElement field : hierarchyFields(element)) {
             if (hasValidAnnotation(field)) {
-                Cascade cascade = cascadeTarget(field, false);
+                Cascade cascade = cascadeTarget(Subject.of(field), false);
                 if (cascade != null) {
                     result.add(cascade.target());
                 }
@@ -252,7 +252,11 @@ public class BeanValidatorGenerator {
         return result;
     }
 
-    /** Getter, method and parameter constraints anywhere in the hierarchy: only fields are supported. */
+    /**
+     * Constraints on getters, static methods and constructor parameters anywhere in the
+     * hierarchy: not supported. Parameters and return values of other methods are validated by
+     * an integration through {@link ExecutableValidation}, not by the bean's validator.
+     */
     private void checkExecutables(TypeElement bean, TypeElement type) {
         for (Element member : type.getEnclosedElements()) {
             if (!(member instanceof ExecutableElement executable)) {
@@ -267,14 +271,25 @@ public class BeanValidatorGenerator {
             // Report inherited members on the bean: their own source may not be part of this compilation.
             Element where = type.equals(bean) ? executable : bean;
             String origin = type.equals(bean) ? "" : " (" + type.getQualifiedName() + "." + executable.getSimpleName() + ")";
+            boolean constructor = executable.getKind() == ElementKind.CONSTRUCTOR;
+            boolean isStatic = executable.getModifiers().contains(Modifier.STATIC);
             if (annotations.hasConstraintOrValid(executable)) {
-                error("Constraints on methods are not supported; annotate the field instead" + origin, where);
+                if (isGetter(executable)) {
+                    error("Constraints on methods are not supported; annotate the field instead" + origin, where);
+                } else if (isStatic) {
+                    error("Constraints on static methods are not supported" + origin, where);
+                }
             }
             for (VariableElement parameter : executable.getParameters()) {
-                if (annotations.hasConstraintOrValid(parameter)
-                        && (type.getKind() != ElementKind.RECORD || isExplicit(parameter))) {
-                    error("Method and constructor parameter constraints are not supported" + origin,
-                            type.equals(bean) ? parameter : bean);
+                if (!annotations.hasConstraintOrValid(parameter)
+                        || (type.getKind() == ElementKind.RECORD && !isExplicit(parameter))) {
+                    continue;
+                }
+                Element at = type.equals(bean) ? parameter : bean;
+                if (constructor) {
+                    error("Constructor parameter constraints are not supported" + origin, at);
+                } else if (isStatic) {
+                    error("Constraints on static methods are not supported" + origin, at);
                 }
             }
         }
@@ -285,12 +300,12 @@ public class BeanValidatorGenerator {
      * inspected: javac also places a declaration constraint like {@code @Size String[] f} on the
      * array's element type, which is indistinguishable from a container-element constraint.
      */
-    private void checkContainerElements(VariableElement field, TypeMirror type, boolean topLevel) {
+    private void checkContainerElements(Subject field, TypeMirror type, boolean topLevel) {
         if (!topLevel) {
             for (AnnotationMirror annotation : type.getAnnotationMirrors()) {
                 if (annotations.isValid(annotation) || annotations.isConstraint(annotation)) {
                     error("Container element constraints such as List<@NotBlank String> are not"
-                            + " supported yet (field '" + field.getSimpleName() + "')", field);
+                            + " supported yet (" + field.description() + ")", field.element());
                     return;
                 }
             }
@@ -316,9 +331,20 @@ public class BeanValidatorGenerator {
     record Cascade(String kind, TypeElement target) {
     }
 
+    /**
+     * What a constraint or {@code @Valid} is declared on: a field, a method parameter or a
+     * method (its return value), with the type validated and how messages name it.
+     */
+    record Subject(Element element, TypeMirror type, String description) {
+
+        static Subject of(VariableElement field) {
+            return new Subject(field, field.asType(), "field '" + field.getSimpleName() + "'");
+        }
+    }
+
     /** Cascade of a {@code @Valid} field, or null (reported when {@code report} is set). */
-    private Cascade cascadeTarget(VariableElement field, boolean report) {
-        TypeMirror type = field.asType();
+    private Cascade cascadeTarget(Subject field, boolean report) {
+        TypeMirror type = field.type();
         String kind;
         TypeMirror elementType;
 
@@ -372,10 +398,10 @@ public class BeanValidatorGenerator {
         return new Cascade(kind, target);
     }
 
-    private Cascade rejectCascade(VariableElement field, boolean report, String reason) {
+    private Cascade rejectCascade(Subject field, boolean report, String reason) {
         if (report) {
-            error("@Valid on field '" + field.getSimpleName() + "' is not supported for "
-                    + reason + " yet", field);
+            error("@Valid on " + field.description() + " is not supported for "
+                    + reason + " yet", field.element());
         }
         return null;
     }
@@ -419,13 +445,13 @@ public class BeanValidatorGenerator {
 
     // ---------------------------------------------------------------- constraints
 
-    private List<ConstraintInfo> extractConstraints(VariableElement field) {
+    private List<ConstraintInfo> extractConstraints(Subject field) {
         List<ConstraintInfo> constraints = new ArrayList<>();
 
-        for (AnnotationMirror annotation : AnnotationSupport.annotationsOf(field)) {
+        for (AnnotationMirror annotation : AnnotationSupport.annotationsOf(field.element())) {
             if (annotations.isConstraintContainer(annotation)) {
                 error("Repeated constraints (@" + annotationDisplayName(annotation)
-                        + ") are not supported yet", field, annotation);
+                        + ") are not supported yet", field.element(), annotation);
                 continue;
             }
             if (!annotations.isConstraint(annotation)) {
@@ -454,7 +480,7 @@ public class BeanValidatorGenerator {
                 if (literal == null) {
                     error("Attribute '" + paramName + "' of @" + AnnotationSupport.simpleNameOf(annotation)
                             + " cannot be passed to initialize(...): array and annotation values"
-                            + " are not supported", field, annotation);
+                            + " are not supported", field.element(), annotation);
                     break;
                 }
                 initArgs.add(literal);
@@ -480,7 +506,7 @@ public class BeanValidatorGenerator {
      * constraint's attribute is also used when its message references it, or when the
      * validator gets a context (templates it adds may reference any attribute).
      */
-    private boolean checkAttributes(VariableElement field, AnnotationMirror annotation,
+    private boolean checkAttributes(Subject field, AnnotationMirror annotation,
                                     ConstraintValidatorRegistry.ConstraintMapping mapping,
                                     boolean builtIn, String messageTemplate) {
         boolean ok = true;
@@ -494,11 +520,11 @@ public class BeanValidatorGenerator {
             String constraint = "@" + AnnotationSupport.simpleNameOf(annotation);
             if (builtIn) {
                 error("Attribute '" + attribute + "' of " + constraint
-                        + " is not supported by this implementation", field, annotation);
+                        + " is not supported by this implementation", field.element(), annotation);
             } else {
                 error("Attribute '" + attribute + "' of " + constraint + " is not passed to "
                         + mapping.validatorSimpleName + ": add a parameter named '" + attribute
-                        + "' to its initialize(...) method", field, annotation);
+                        + "' to its initialize(...) method", field.element(), annotation);
             }
             ok = false;
         }
@@ -517,7 +543,7 @@ public class BeanValidatorGenerator {
     }
 
     private ConstraintValidatorRegistry.ConstraintMapping discoverCustomValidator(
-            VariableElement field, AnnotationMirror annotation) {
+            Subject field, AnnotationMirror annotation) {
         TypeElement annotationType = (TypeElement) annotation.getAnnotationType().asElement();
         String constraint = "@" + annotationType.getSimpleName();
 
@@ -530,19 +556,19 @@ public class BeanValidatorGenerator {
 
         if (validators.isEmpty()) {
             error(constraint + " has no validator in this implementation (composed constraints"
-                    + " and constraints without validatedBy are not supported yet)", field, annotation);
+                    + " and constraints without validatedBy are not supported yet)", field.element(), annotation);
             return null;
         }
         if (validators.size() > 1) {
             error(constraint + " declares several validators; only one validator per constraint"
-                    + " is supported", field, annotation);
+                    + " is supported", field.element(), annotation);
             return null;
         }
 
         TypeMirror validatorType = (TypeMirror) validators.get(0).getValue();
         TypeElement validatorElement = (TypeElement) env().getTypeUtils().asElement(validatorType);
         if (validatorElement == null) {
-            error("Cannot resolve the validator of " + constraint, field, annotation);
+            error("Cannot resolve the validator of " + constraint, field.element(), annotation);
             return null;
         }
         String validatorName = validatorElement.getQualifiedName().toString();
@@ -551,18 +577,18 @@ public class BeanValidatorGenerator {
                 || (validatorElement.getNestingKind() == NestingKind.MEMBER
                 && !validatorElement.getModifiers().contains(Modifier.STATIC))) {
             error("Validator " + validatorName + " must be a top-level or static nested, non-private class",
-                    field, annotation);
+                    field.element(), annotation);
             return null;
         }
 
         // The generated validator, in the package of the bean, creates it with new Validator().
         if (!isAccessibleFrom(validatorElement, currentPackage)) {
             error("Validator " + validatorName + " is not accessible from the generated validator in package "
-                    + currentPackage + ": it must be public", field, annotation);
+                    + currentPackage + ": it must be public", field.element(), annotation);
             return null;
         }
         if (validatorElement.getModifiers().contains(Modifier.ABSTRACT)) {
-            error("Validator " + validatorName + " is abstract and cannot be created", field, annotation);
+            error("Validator " + validatorName + " is abstract and cannot be created", field.element(), annotation);
             return null;
         }
         boolean samePackage = packageOf(validatorElement).equals(currentPackage);
@@ -572,7 +598,7 @@ public class BeanValidatorGenerator {
                         || (samePackage && !constructor.getModifiers().contains(Modifier.PRIVATE))));
         if (!constructible) {
             error("Validator " + validatorName + " needs an accessible constructor without parameters",
-                    field, annotation);
+                    field.element(), annotation);
             return null;
         }
 
@@ -600,12 +626,12 @@ public class BeanValidatorGenerator {
      * (false) is preferred, then the standard {@code isValid(value, context)} (true). The value
      * parameter must accept the field type. Returns null after reporting when neither fits.
      */
-    private Boolean selectIsValid(VariableElement field, AnnotationMirror annotation,
+    private Boolean selectIsValid(Subject field, AnnotationMirror annotation,
                                   String validatorName, List<ExecutableElement> methods) {
         Types types = env().getTypeUtils();
         TypeElement contextElement = env().getElementUtils()
                 .getTypeElement(AnnotationSupport.CONSTRAINT_VALIDATOR_CONTEXT);
-        TypeMirror fieldType = field.asType();
+        TypeMirror fieldType = field.type();
         boolean contextFits = false;
         List<String> rejected = new ArrayList<>();
 
@@ -638,9 +664,9 @@ public class BeanValidatorGenerator {
         error(rejected.isEmpty()
                         ? "Validator " + validatorName + " declares neither isValid(value) nor"
                         + " isValid(value, ConstraintValidatorContext)"
-                        : "Validator " + validatorName + " cannot validate field '" + field.getSimpleName()
-                        + "' of type " + AnnotationSupport.display(fieldType) + ": its isValid accepts " + String.join(", ", rejected),
-                field, annotation);
+                        : "Validator " + validatorName + " cannot validate " + field.description()
+                        + " of type " + AnnotationSupport.display(fieldType) + ": its isValid accepts " + String.join(", ", rejected),
+                field.element(), annotation);
         return null;
     }
 
@@ -648,7 +674,7 @@ public class BeanValidatorGenerator {
      * Parameter names of the validator's {@code initialize(...)}; each must name an attribute of
      * the constraint. Returns null (after reporting) when they cannot be matched.
      */
-    private List<String> findInitializeParams(VariableElement field, AnnotationMirror annotation,
+    private List<String> findInitializeParams(Subject field, AnnotationMirror annotation,
                                               TypeElement annotationType, TypeElement validatorElement,
                                               List<ExecutableElement> methods) {
         TypeElement annotationBase = env().getElementUtils().getTypeElement("java.lang.annotation.Annotation");
@@ -679,7 +705,7 @@ public class BeanValidatorGenerator {
                 error("Validator " + validatorName + " overrides initialize(Annotation), which is"
                         + " never called (annotation instances are not available at runtime);"
                         + " declare initialize(...) with parameters named after the attributes of @"
-                        + annotationType.getSimpleName() + " instead", field, annotation);
+                        + annotationType.getSimpleName() + " instead", field.element(), annotation);
                 return null;
             }
             return Collections.emptyList();
@@ -692,7 +718,7 @@ public class BeanValidatorGenerator {
                 error("Parameter '" + name + "' of " + validatorName + ".initialize(...) does not"
                         + " match any attribute of @" + annotationType.getSimpleName()
                         + " (a validator from a library must be compiled with -parameters)",
-                        field, annotation);
+                        field.element(), annotation);
                 return null;
             }
             names.add(name);
@@ -826,6 +852,48 @@ public class BeanValidatorGenerator {
 
     private boolean isExplicit(Element element) {
         return env().getElementUtils().getOrigin(element) == javax.lang.model.util.Elements.Origin.EXPLICIT;
+    }
+
+    /**
+     * A getter in the sense of the specification: no parameters, and named {@code getX} with a
+     * result, or {@code isX} returning {@code boolean}. Its constraints are property constraints.
+     */
+    static boolean isGetter(ExecutableElement method) {
+        if (method.getKind() != ElementKind.METHOD || !method.getParameters().isEmpty()) {
+            return false;
+        }
+        String name = method.getSimpleName().toString();
+        TypeKind result = method.getReturnType().getKind();
+        return (name.length() > 3 && name.startsWith("get") && result != TypeKind.VOID)
+                || (name.length() > 2 && name.startsWith("is") && result == TypeKind.BOOLEAN);
+    }
+
+    // ---------------------------------------------------------------- for ExecutableValidation
+
+    /** Starts checking members of {@code bean} outside {@link #generate}: no errors so far. */
+    void begin(TypeElement bean) {
+        errors = 0;
+        currentPackage = packageOf(bean);
+    }
+
+    /** The errors reported since {@link #begin}. */
+    int errorCount() {
+        return errors;
+    }
+
+    /** The constraints declared on a parameter or a method (its return value). */
+    List<ConstraintInfo> constraintsOf(Subject subject) {
+        checkContainerElements(subject, subject.type(), true);
+        return extractConstraints(subject);
+    }
+
+    /** How a {@code @Valid} parameter or return value is traversed; null after reporting. */
+    Cascade cascadeOf(Subject subject) {
+        return cascadeTarget(subject, true);
+    }
+
+    boolean hasValid(Element element) {
+        return hasValidAnnotation(element);
     }
 
     boolean validatorExists(TypeElement bean) {
