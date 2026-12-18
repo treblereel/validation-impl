@@ -19,13 +19,21 @@ package org.treblereel.gwt.jakarta.validation.processor;
 import com.google.testing.compile.Compilation;
 import com.google.testing.compile.JavaFileObjects;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import javax.tools.JavaFileObject;
+import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import static com.google.testing.compile.CompilationSubject.assertThat;
 import static com.google.testing.compile.Compiler.javac;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -44,6 +52,30 @@ class ValidationProcessorTest {
 
     private static Compilation compile(JavaFileObject... sources) {
         return javac().withProcessors(new ValidationProcessor()).compile(sources);
+    }
+
+    @TempDir
+    Path tempDir;
+
+    /** Compiles with a ValidationMessages.properties at the root of the classpath. */
+    private Compilation compileWithMessages(String properties, JavaFileObject... sources) {
+        try {
+            Path dir = tempDir.resolve("messages");
+            Files.createDirectories(dir);
+            Files.writeString(dir.resolve("ValidationMessages.properties"), properties, StandardCharsets.UTF_8);
+            List<File> classpath = new ArrayList<>();
+            classpath.add(dir.toFile());
+            for (String entry : System.getProperty("java.class.path").split(File.pathSeparator)) {
+                classpath.add(new File(entry));
+            }
+            return javac().withProcessors(new ValidationProcessor()).withClasspath(classpath).compile(sources);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static String bean(String field) {
+        return "public class Bean { " + field + " public String getS() { return s; } }";
     }
 
     private static JavaFileObject source(String className, String body) {
@@ -209,13 +241,6 @@ class ValidationProcessorTest {
     }
 
     @Test
-    void messageKeyIsRejected() {
-        assertFails("Message key {my.key} of @NotNull cannot be resolved: resource bundles are not supported",
-                source("Bean", "public class Bean { @NotNull(message = \"{my.key}\") String s;"
-                        + " public String getS() { return s; } }"));
-    }
-
-    @Test
     void nestedBeansAreValidated() {
         Compilation compilation = compile(
                 source("Outer", "public class Outer {"
@@ -251,17 +276,13 @@ class ValidationProcessorTest {
                 source("Custom", "public class Custom { @Range Integer i; public Integer getI() { return i; } }"),
                 source("Cascading", "public class Cascading { @Valid Builtin b; public Builtin getB() { return b; } }"),
                 source("Plain", "public class Plain { String s; }"),
-                source("Service", "public class Service { public void run(@NotNull String s) { } }"),
-                source("Factory", "@org.treblereel.gwt.jakarta.validation.ValidatorFactory public interface Factory { }"));
+                source("Service", "public class Service { public void run(@NotNull String s) { } }"));
         assertThat(compilation).succeeded();
         for (String bean : new String[] {"Builtin", "Custom", "Cascading"}) {
             assertTrue(compilation.generatedSourceFile("t." + bean + "Validator").isPresent(), bean);
         }
         assertFalse(compilation.generatedSourceFile("t.PlainValidator").isPresent());
         assertFalse(compilation.generatedSourceFile("t.ServiceValidator").isPresent());
-        String factory = generated(compilation, "t.FactoryImpl");
-        assertTrue(factory.contains("t.BuiltinValidator") && factory.contains("t.CustomValidator")
-                && factory.contains("t.CascadingValidator"), factory);
     }
 
     @Test
@@ -317,10 +338,12 @@ class ValidationProcessorTest {
     void attributesAreInterpolatedIntoLiteralMessages() {
         Compilation compilation = compile(
                 source("Bean", "public class Bean {"
-                        + " @Size(min = 3, max = 8, message = \"between {min} and {max}, {unknown} kept\") String s;"
+                        + " @Size(min = 3, max = 8, message = \"between {min} and {max}\") String s;"
                         + " public String getS() { return s; } }"));
         assertThat(compilation).succeeded();
-        assertTrue(generated(compilation, "t.BeanValidator").contains("\"between 3 and 8, {unknown} kept\""));
+        String validator = generated(compilation, "t.BeanValidator");
+        assertTrue(validator.contains("Messages.interpolate(\n                        \"between {min} and {max}\", bean.getS(), ")
+                && validator.contains("\"min\", \"3\"") && validator.contains("\"max\", \"8\""), validator);
     }
 
     @Test
@@ -348,7 +371,7 @@ class ValidationProcessorTest {
         assertThat(compilation).succeeded();
         String validator = generated(compilation, "t.BeanValidator");
         assertTrue(validator.contains("new t.Holder.CV()") && validator.contains("initialize('x')")
-                && validator.contains("\"needs x\""), validator);
+                && validator.contains("\"needs {c}\", bean.getS(), \"c\", \"x\")"), validator);
     }
 
     @Test
@@ -362,7 +385,7 @@ class ValidationProcessorTest {
                 source("Bean", "public class Bean { @C String s; public String getS() { return s; } }"));
         assertThat(compilation).succeeded();
         String validator = generated(compilation, "t.BeanValidator");
-        assertTrue(validator.contains("ConstraintValidatorContextImpl(\n                            \"m\", \"m\", \"limit\", \"5\")")
+        assertTrue(validator.contains("ConstraintValidatorContextImpl(\n                            \"m\", bean.getS(), \"limit\", \"5\")")
                 && validator.contains("validator.isValid(bean.getS(), _cvContext)"), validator);
     }
 
@@ -378,7 +401,7 @@ class ValidationProcessorTest {
                 source("Bean", "public class Bean { @C(label = \"code\") String s;"
                         + " public String getS() { return s; } }"));
         assertThat(compilation).succeeded();
-        assertTrue(generated(compilation, "t.BeanValidator").contains("\"bad code\""));
+        assertTrue(generated(compilation, "t.BeanValidator").contains("\"bad {label}\", bean.getS(), \"label\", \"code\")"));
     }
 
     @Test
@@ -404,16 +427,6 @@ class ValidationProcessorTest {
                 "_ctx.isActive(jakarta.validation.groups.Default.class) || _ctx.isActive(t.Extended.class)"));
     }
 
-    @Test
-    void factoryChecksSubclassesBeforeSuperclasses() {
-        Compilation compilation = compile(
-                source("A", "public class A { @NotNull String s; public String getS() { return s; } }"),
-                source("B", "public class B extends A { }"),
-                source("F", "@org.treblereel.gwt.jakarta.validation.ValidatorFactory public interface F { }"));
-        assertThat(compilation).succeeded();
-        String factory = generated(compilation, "t.FImpl");
-        assertTrue(factory.indexOf("instanceof t.B") < factory.indexOf("instanceof t.A"), factory);
-    }
 
     @Test
     void containersAreCascadedWithElementPaths() {
@@ -436,21 +449,49 @@ class ValidationProcessorTest {
     }
 
     @Test
-    void exclusiveDecimalBoundsDropOrEqualTo() {
+    void inclusiveAttributeIsPassedToTheMessage() {
         Compilation compilation = compile(
                 source("Bean", "public class Bean {"
                         + " @DecimalMin(value = \"5\", inclusive = false) @DecimalMax(value = \"9\", inclusive = false) Double d;"
                         + " public Double getD() { return d; } }"));
         assertThat(compilation).succeeded();
         String validator = generated(compilation, "t.BeanValidator");
-        assertTrue(validator.contains("\"must be greater than 5\"") && validator.contains("\"must be less than 9\""),
-                validator);
+        assertTrue(validator.contains("\"{jakarta.validation.constraints.DecimalMin.message}\", bean.getD(), ")
+                && validator.contains("\"inclusive\", \"false\""), validator);
+    }
+
+
+    @Test
+    void fileBecomesApplicationMessages() {
+        Compilation compilation = compileWithMessages("order.qty.min=quantity \"{value}\"\nother=x\n",
+                source("Bean", "public class Bean { @Min(value = 2, message = \"{order.qty.min}\") int q;"
+                        + " public int getQ() { return q; } }"));
+        assertThat(compilation).succeeded();
+        String messages = generated(compilation, "org.treblereel.gwt.jakarta.validation.ApplicationMessages");
+        assertTrue(messages.contains("\"order.qty.min\", \"quantity \\\"{value}\\\"\",") && messages.contains("\"other\", \"x\""),
+                messages);
+        assertTrue(generated(compilation, "t.BeanValidator")
+                .contains("org.treblereel.gwt.jakarta.validation.ApplicationMessages.load();"));
     }
 
     @Test
-    void factoryInDefaultPackageCompiles() {
-        Compilation compilation = compile(JavaFileObjects.forSourceString("F",
-                "@org.treblereel.gwt.jakarta.validation.ValidatorFactory interface F { }"));
+    void withoutFileNothingIsLoaded() {
+        Compilation compilation = compile(source("Bean", bean("@NotNull(message = \"{unknown.key}\") String s;")));
+        assertThat(compilation).succeeded();
+        assertTrue(compilation.generatedSourceFile("org.treblereel.gwt.jakarta.validation.ApplicationMessages").isEmpty());
+        assertFalse(generated(compilation, "t.BeanValidator").contains("ApplicationMessages"));
+    }
+
+    @Test
+    void attributeUsedOnlyInFileTextIsAccepted() {
+        Compilation compilation = compileWithMessages("chk.msg=limit {limit}\n",
+                source("C", "@Constraint(validatedBy = CV.class) @Retention(RetentionPolicy.RUNTIME)"
+                        + " public @interface C { int limit() default 1; String message() default \"{chk.msg}\";"
+                        + " Class<?>[] groups() default {}; Class<? extends Payload>[] payload() default {}; }"),
+                source("CV", "public class CV implements ConstraintValidator<C, Object> {"
+                        + " public boolean isValid(Object o) { return o != null; }"
+                        + " public boolean isValid(Object o, ConstraintValidatorContext c) { return isValid(o); } }"),
+                source("Bean", "public class Bean { @C(limit = 5) String s; public String getS() { return s; } }"));
         assertThat(compilation).succeeded();
     }
 }

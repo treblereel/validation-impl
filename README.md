@@ -79,17 +79,6 @@ classes cannot be referenced from a generated validator: their constraints are s
 compiler warning. Classes that only have constraints on method parameters (services, for example)
 are not treated as beans. If a library already ships `<Bean>Validator`, it is reused.
 
-An interface annotated with `@ValidatorFactory` gets a `<Name>Impl` that dispatches to the
-validators of the beans compiled together with it, subclasses first:
-
-```java
-@ValidatorFactory
-public interface AppValidators {
-}
-
-AppValidatorsImpl.INSTANCE.validate(bean);
-```
-
 ## What is supported
 
 - All built-in constraints of `jakarta4g-validation-api`, with exact numeric comparison
@@ -98,11 +87,36 @@ AppValidatorsImpl.INSTANCE.validate(bean);
   passed to an `initialize` method whose parameter names match them, for example
   `initialize(int max)`. `isValid(value, ConstraintValidatorContext)` may disable the default
   violation and add violations with their own message templates.
-- `{attribute}` placeholders in messages.
+- Message templates, see [Messages](#messages).
 - Groups, including group interfaces that extend a declared group.
 - Constraints inherited from superclasses.
 - `@Valid` on beans, `List`/`Set`/`Iterable`, `Map` values, arrays and `Optional`, with property
   paths such as `items[0].name` and `map[key].name`. Cycles in the object graph are detected.
+
+## Messages
+
+Messages are English and are filled in at runtime. In a message, `{name}` becomes:
+
+- the constraint attribute of that name, e.g. `{max}`;
+- the validated value, for `{validatedValue}`;
+- the text of a message key, e.g. `{jakarta.validation.constraints.NotNull.message}`. A key's
+  text may use attributes and `{validatedValue}`, but not other keys.
+
+Anything else is left as written. Templates added through
+`ConstraintValidatorContext.buildConstraintViolationWithTemplate` work the same way.
+
+A `ValidationMessages.properties` at the root of the compile classpath (for Maven,
+`src/main/resources`) adds keys and may override the built-in texts:
+
+```properties
+order.qty.min=quantity must be at least {value}
+jakarta.validation.constraints.NotNull.message=is required
+```
+
+The processor turns it into the generated class
+`org.treblereel.gwt.jakarta.validation.ApplicationMessages`, so keep the file in the application
+only, not in libraries. A misspelled key is not reported at build time: it shows up in the message
+as `{misspelled.key}`.
 
 ## Not supported yet
 
@@ -112,7 +126,7 @@ Unsupported usages fail the build with an error rather than being silently ignor
   `List<@NotNull String>`.
 - `@GroupSequence` and `@ConvertGroup`.
 - Repeated constraints of the same type on one field.
-- Message keys from resource bundles (`{my.key}`).
+- Localised messages: only English, `${...}` expressions are not evaluated.
 - `initialize(A constraintAnnotation)` in custom validators.
 - Group interfaces that extend a declared group only from another compilation unit (library):
   they are not visible to the processor.

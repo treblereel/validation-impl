@@ -26,26 +26,24 @@ import jakarta.validation.ValidationException;
  * Context passed to {@code ConstraintValidator.isValid(value, context)} by generated validators.
  *
  * <p>Supports disabling the default violation and adding violations with custom message
- * templates. {@code {attribute}} placeholders in those templates are replaced with the
- * constraint's attribute values, which the processor resolves at compile time. Custom property
+ * templates, filled in like annotation messages (see {@link Messages}). Custom property
  * paths ({@code addPropertyNode} and friends) are not supported and fail loudly.
  */
 public final class ConstraintValidatorContextImpl implements ConstraintValidatorContext {
 
     private final String defaultTemplate;
-    private final String defaultMessage;
-    private final String[] parameters;
+    private final Object validatedValue;
+    private final String[] attributes;
     private final List<String> customTemplates = new ArrayList<>();
     private boolean defaultDisabled;
 
     /**
-     * @param parameters attribute names and values, alternating: {@code {"min", "3", "max", "8"}}
+     * @param attributes attribute names and values, alternating: {@code "min", "3", "max", "8"}
      */
-    public ConstraintValidatorContextImpl(String defaultTemplate, String defaultMessage,
-                                          String... parameters) {
+    public ConstraintValidatorContextImpl(String defaultTemplate, Object validatedValue, String... attributes) {
         this.defaultTemplate = defaultTemplate;
-        this.defaultMessage = defaultMessage;
-        this.parameters = parameters;
+        this.validatedValue = validatedValue;
+        this.attributes = attributes;
     }
 
     @Override
@@ -81,19 +79,8 @@ public final class ConstraintValidatorContextImpl implements ConstraintValidator
     /** Interpolated messages of the violations to report. */
     public List<String> getMessages() {
         List<String> result = new ArrayList<>();
-        if (!defaultDisabled) {
-            result.add(defaultMessage);
-        }
-        for (String template : customTemplates) {
-            result.add(interpolate(template));
-        }
-        return result;
-    }
-
-    private String interpolate(String template) {
-        String result = template;
-        for (int i = 0; i + 1 < parameters.length; i += 2) {
-            result = result.replace("{" + parameters[i] + "}", parameters[i + 1]);
+        for (String template : getMessageTemplates()) {
+            result.add(Messages.interpolate(template, validatedValue, attributes));
         }
         return result;
     }

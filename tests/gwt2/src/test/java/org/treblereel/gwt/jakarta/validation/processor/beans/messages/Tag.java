@@ -14,14 +14,22 @@
  * limitations under the License.
  */
 
-package org.treblereel.gwt.jakarta.validation;
+package org.treblereel.gwt.jakarta.validation.processor.beans.messages;
+
+import jakarta.validation.Constraint;
+import jakarta.validation.Payload;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
-@Target(ElementType.TYPE)
+@Constraint(validatedBy = TagValidator.class)
+@Target({ElementType.FIELD, ElementType.METHOD})
 @Retention(RetentionPolicy.RUNTIME)
-public @interface ValidatorFactory {
+public @interface Tag {
+    int max() default 3;
+    String message() default "bad tag";
+    Class<?>[] groups() default {};
+    Class<? extends Payload>[] payload() default {};
 }

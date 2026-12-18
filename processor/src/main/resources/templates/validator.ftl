@@ -11,6 +11,12 @@ import org.treblereel.gwt.jakarta.validation.ValidationContext;
 public class ${validatorName} extends AbstractValidator<${beanType}> {
 
     public static final ${validatorName} INSTANCE = new ${validatorName}();
+<#if userMessages>
+
+    static {
+        org.treblereel.gwt.jakarta.validation.ApplicationMessages.load();
+    }
+</#if>
 
     @Override
     protected void doValidate(${beanType} bean, ValidationContext<?> _ctx, PropertyPathImpl _path) {
@@ -30,7 +36,7 @@ public class ${validatorName} extends AbstractValidator<${beanType}> {
 <#if constraint.usesContext>
             org.treblereel.gwt.jakarta.validation.ConstraintValidatorContextImpl _cvContext =
                     new org.treblereel.gwt.jakarta.validation.ConstraintValidatorContextImpl(
-                            "${constraint.messageTemplate}", "${constraint.message}"<#list constraint.contextParameters as p>, "${p}"</#list>);
+                            "${constraint.messageTemplate}", bean.${property.getterName}()<#list constraint.attributes as a>, "${a}"</#list>);
             if (!validator.isValid(bean.${property.getterName}(), _cvContext)) {
                 java.util.List<String> _templates = _cvContext.getMessageTemplates();
                 java.util.List<String> _messages = _cvContext.getMessages();
@@ -41,7 +47,9 @@ public class ${validatorName} extends AbstractValidator<${beanType}> {
             }
 <#else>
             if (!validator.isValid(bean.${property.getterName}())) {
-                _ctx.addViolation("${constraint.message}", "${constraint.messageTemplate}",
+                _ctx.addViolation(org.treblereel.gwt.jakarta.validation.Messages.interpolate(
+                        "${constraint.messageTemplate}", bean.${property.getterName}()<#list constraint.attributes as a>, "${a}"</#list>),
+                        "${constraint.messageTemplate}",
                         _path.property("${property.name}"), bean.${property.getterName}(), bean);
             }
 </#if>

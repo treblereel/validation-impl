@@ -32,8 +32,8 @@ public class ValidationProcessor extends AbstractProcessor {
 
     private AptContext context;
     private BeanValidatorGenerator beanValidatorGenerator;
-    private ValidatorFactoryGenerator factoryGenerator;
     private AnnotationSupport annotations;
+    private boolean messagesRead;
 
     /** Generated code uses only Java 8 constructs, so any source level the compiler accepts is fine. */
     @Override
@@ -46,7 +46,6 @@ public class ValidationProcessor extends AbstractProcessor {
         super.init(processingEnv);
         this.context = new AptContext(processingEnv);
         this.beanValidatorGenerator = new BeanValidatorGenerator(context);
-        this.factoryGenerator = new ValidatorFactoryGenerator(context);
         this.annotations = new AnnotationSupport(processingEnv);
     }
 
@@ -55,6 +54,13 @@ public class ValidationProcessor extends AbstractProcessor {
         if (roundEnv.processingOver()) return false;
 
         context.setRoundEnvironment(roundEnv);
+        if (!messagesRead) {
+            messagesRead = true;
+            context.setUserMessages(MessagesFile.read(processingEnv));
+            if (!context.getUserMessages().isEmpty()) {
+                MessagesFile.generate(processingEnv, context.getUserMessages());
+            }
+        }
         collectInterfaces(roundEnv.getRootElements());
 
         Set<TypeElement> beans = new LinkedHashSet<>();
@@ -78,25 +84,8 @@ public class ValidationProcessor extends AbstractProcessor {
             }
         }
 
-        // Beans whose validator could not be generated are left out of the factory, so a
-        // rejected bean produces only its own error rather than a cascade of missing symbols.
-        Set<TypeElement> generated = new LinkedHashSet<>();
         for (TypeElement bean : allBeans) {
-            if (beanValidatorGenerator.generate(bean)) {
-                generated.add(bean);
-            }
-        }
-        beans.retainAll(generated);
-
-        for (Element element : roundEnv.getElementsAnnotatedWith(
-                processingEnv.getElementUtils().getTypeElement(
-                        "org.treblereel.gwt.jakarta.validation.ValidatorFactory"))) {
-            if (element.getKind() != ElementKind.INTERFACE) {
-                processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR,
-                        "@ValidatorFactory can only be applied to interfaces", element);
-                continue;
-            }
-            factoryGenerator.generate((TypeElement) element, beans);
+            beanValidatorGenerator.generate(bean);
         }
 
         return false;

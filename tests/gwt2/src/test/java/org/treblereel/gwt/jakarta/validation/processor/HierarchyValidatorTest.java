@@ -18,11 +18,11 @@ package org.treblereel.gwt.jakarta.validation.processor;
 
 import com.google.gwt.junit.client.GWTTestCase;
 import jakarta.validation.ConstraintViolation;
-import org.treblereel.gwt.jakarta.validation.processor.beans.TestValidatorFactoryImpl;
 import org.treblereel.gwt.jakarta.validation.processor.beans.hierarchy.Employee;
 import org.treblereel.gwt.jakarta.validation.processor.beans.hierarchy.EmployeeValidator;
 import org.treblereel.gwt.jakarta.validation.processor.beans.hierarchy.ExtendedDefault;
 import org.treblereel.gwt.jakarta.validation.processor.beans.hierarchy.Manager;
+import org.treblereel.gwt.jakarta.validation.processor.beans.hierarchy.ManagerValidator;
 
 import java.util.Arrays;
 import java.util.HashSet;
@@ -87,17 +87,10 @@ public class HierarchyValidatorTest extends GWTTestCase {
                 paths(EmployeeValidator.INSTANCE.validate(employee, ExtendedDefault.class)));
     }
 
-    public void testFactoryUsesSubclassValidator() {
+    public void testSubclassValidatorChecksOwnAndInheritedConstraints() {
         Manager manager = new Manager();
-        manager.setId("1");
         manager.setName("Bob");
-        Set<ConstraintViolation<Manager>> violations = TestValidatorFactoryImpl.INSTANCE.validate(manager);
-        assertEquals(new HashSet<>(Arrays.asList("department")), paths(violations));
-    }
-
-    public void testFactoryStillValidatesSuperclassBeans() {
-        Employee employee = validEmployee();
-        employee.setName(" ");
-        assertEquals(new HashSet<>(Arrays.asList("name")), paths(TestValidatorFactoryImpl.INSTANCE.validate(employee)));
+        assertEquals(new HashSet<>(Arrays.asList("id", "department")),
+                paths(ManagerValidator.INSTANCE.validate(manager)));
     }
 }

@@ -16,6 +16,7 @@
 
 package org.treblereel.gwt.jakarta.validation.processor;
 
+
 import freemarker.template.Configuration;
 import freemarker.template.Template;
 
@@ -33,8 +34,6 @@ import javax.tools.Diagnostic;
 import javax.tools.JavaFileObject;
 import java.io.Writer;
 import java.util.*;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Generates {@code <Bean>Validator} for a bean.
@@ -47,7 +46,6 @@ public class BeanValidatorGenerator {
     private static final Set<String> COMMON_ATTRIBUTES = Set.of("message", "groups", "payload");
     private static final Set<String> CONTAINER_TYPES = Set.of(
             "java.lang.Iterable", "java.util.Map", "java.util.Optional");
-    private static final Pattern MESSAGE_PARAMETER = Pattern.compile("\\{([^{}]+)}");
 
     private final AptContext context;
     private final AnnotationSupport annotations;
@@ -86,6 +84,7 @@ public class BeanValidatorGenerator {
             model.put("beanType", beanElement.getQualifiedName().toString());
             model.put("validatorName", validatorName);
             model.put("properties", beanInfo.getProperties());
+            model.put("userMessages", !context.getUserMessages().isEmpty());
 
             Filer filer = env().getFiler();
             JavaFileObject sourceFile = filer.createSourceFile(qualifiedName, beanElement);
@@ -462,21 +461,15 @@ public class BeanValidatorGenerator {
             }
             if (initArgs.size() != mapping.initParameterNames.size()) continue;
 
-            String message = resolveMessage(field, annotation, builtIn, messageTemplate, defaultTemplate);
-            if (message == null) continue;
-
-            List<String> contextParameters = new ArrayList<>();
-            if (mapping.usesContext) {
-                annotations.messageParameters(annotation).forEach((name, value) -> {
-                    contextParameters.add(escapeJavaString(name));
-                    contextParameters.add(escapeJavaString(value));
-                });
-            }
+            List<String> attributes = new ArrayList<>();
+            annotations.messageParameters(annotation).forEach((name, value) -> {
+                attributes.add(escapeJavaString(name));
+                attributes.add(escapeJavaString(value));
+            });
 
             constraints.add(new ConstraintInfo(
-                    mapping.validatorSimpleName, mapping.validatorPackage,
-                    escapeJavaString(message), escapeJavaString(messageTemplate),
-                    initArgs, extractGroups(annotation), mapping.usesContext, contextParameters));
+                    mapping.validatorSimpleName, mapping.validatorPackage, escapeJavaString(messageTemplate),
+                    initArgs, extractGroups(annotation), mapping.usesContext, attributes));
         }
 
         return constraints;
@@ -495,7 +488,7 @@ public class BeanValidatorGenerator {
             if (COMMON_ATTRIBUTES.contains(attribute) || mapping.initParameterNames.contains(attribute)) {
                 continue;
             }
-            if (!builtIn && (mapping.usesContext || messageTemplate.contains("{" + attribute + "}"))) {
+            if (!builtIn && (mapping.usesContext || mentions(messageTemplate, attribute))) {
                 continue;
             }
             String constraint = "@" + AnnotationSupport.simpleNameOf(annotation);
@@ -512,34 +505,15 @@ public class BeanValidatorGenerator {
         return ok;
     }
 
-    /**
-     * Resolves the message at compile time: {@code {attribute}} placeholders are replaced with
-     * attribute values. Resource-bundle keys cannot be resolved, so they are rejected.
-     */
-    private String resolveMessage(VariableElement field, AnnotationMirror annotation, boolean builtIn,
-                                  String messageTemplate, String defaultTemplate) {
-        Map<String, String> parameters = annotations.messageParameters(annotation);
-        String text = messageTemplate;
-        if (builtIn && messageTemplate.equals(defaultTemplate)) {
-            text = DefaultConstraintMessages.template(AnnotationSupport.nameOf(annotation), parameters);
+    /** True if the template, or the text of the file key it consists of, uses {@code {attribute}}. */
+    private boolean mentions(String template, String attribute) {
+        String placeholder = "{" + attribute + "}";
+        if (template.contains(placeholder)) {
+            return true;
         }
-
-        Matcher matcher = MESSAGE_PARAMETER.matcher(text);
-        StringBuilder result = new StringBuilder();
-        while (matcher.find()) {
-            String token = matcher.group(1);
-            String replacement = parameters.get(token);
-            if (replacement == null && token.contains(".")) {
-                error("Message key " + matcher.group() + " of @" + AnnotationSupport.simpleNameOf(annotation)
-                        + " cannot be resolved: resource bundles are not supported, use a literal message",
-                        field, annotation);
-                return null;
-            }
-            matcher.appendReplacement(result,
-                    Matcher.quoteReplacement(replacement != null ? replacement : matcher.group()));
-        }
-        matcher.appendTail(result);
-        return result.toString();
+        String text = template.startsWith("{") && template.endsWith("}")
+                ? context.getUserMessages().get(template.substring(1, template.length() - 1)) : null;
+        return text != null && text.contains(placeholder);
     }
 
     private ConstraintValidatorRegistry.ConstraintMapping discoverCustomValidator(
@@ -877,7 +851,7 @@ public class BeanValidatorGenerator {
         return null;
     }
 
-    private String escapeJavaString(String s) {
+    static String escapeJavaString(String s) {
         return s.replace("\\", "\\\\")
                 .replace("\"", "\\\"")
                 .replace("\n", "\\n")

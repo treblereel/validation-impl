@@ -22,39 +22,23 @@ public class ConstraintInfo {
 
     private final String validatorClassName;
     private final String validatorPackage;
-    private final String message;
     private final String messageTemplate;
     private final List<String> initArgs;
     private final List<String> groups;
     private final boolean usesContext;
-    private final List<String> contextParameters;
-
-    public ConstraintInfo(String validatorClassName, String validatorPackage,
-                          String message, String messageTemplate, List<String> initArgs) {
-        this(validatorClassName, validatorPackage, message, messageTemplate, initArgs,
-                List.of(AnnotationSupport.DEFAULT_GROUP));
-    }
-
-    public ConstraintInfo(String validatorClassName, String validatorPackage,
-                          String message, String messageTemplate,
-                          List<String> initArgs, List<String> groups) {
-        this(validatorClassName, validatorPackage, message, messageTemplate, initArgs, groups,
-                false, List.of());
-    }
+    private final List<String> attributes;
 
     /**
-     * @param contextParameters escaped attribute names and values, alternating, used to
-     *                          interpolate templates added through the validator context
+     * @param messageTemplate escaped message template, filled in at runtime
+     * @param attributes      escaped attribute names and values, alternating, for the template
      */
-    public ConstraintInfo(String validatorClassName, String validatorPackage,
-                          String message, String messageTemplate,
+    public ConstraintInfo(String validatorClassName, String validatorPackage, String messageTemplate,
                           List<String> initArgs, List<String> groups,
-                          boolean usesContext, List<String> contextParameters) {
+                          boolean usesContext, List<String> attributes) {
         this.usesContext = usesContext;
-        this.contextParameters = contextParameters;
+        this.attributes = attributes;
         this.validatorClassName = validatorClassName;
         this.validatorPackage = validatorPackage;
-        this.message = message;
         this.messageTemplate = messageTemplate;
         this.initArgs = initArgs;
         this.groups = groups;
@@ -65,7 +49,6 @@ public class ConstraintInfo {
     public String getValidatorQualifiedName() {
         return validatorPackage.isEmpty() ? validatorClassName : validatorPackage + "." + validatorClassName;
     }
-    public String getMessage() { return message; }
     public String getMessageTemplate() { return messageTemplate; }
     public List<String> getInitArgs() { return initArgs; }
     public boolean getHasInitialize() { return !initArgs.isEmpty(); }
@@ -73,5 +56,6 @@ public class ConstraintInfo {
     /** Fully qualified group names; never empty ({@code Default} when none were declared). */
     public List<String> getGroups() { return groups; }
     public boolean isUsesContext() { return usesContext; }
-    public List<String> getContextParameters() { return contextParameters; }
+    public List<String> getAttributes() { return attributes; }
+
 }

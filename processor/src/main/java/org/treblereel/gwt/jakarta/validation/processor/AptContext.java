@@ -20,6 +20,7 @@ import javax.annotation.processing.ProcessingEnvironment;
 import javax.annotation.processing.RoundEnvironment;
 import javax.lang.model.element.TypeElement;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 
 public class AptContext {
@@ -28,6 +29,12 @@ public class AptContext {
     private RoundEnvironment roundEnv;
     /** Interfaces declared in the sources compiled so far: candidate validation groups. */
     private final Set<TypeElement> knownInterfaces = new LinkedHashSet<>();
+    /** Entries of ValidationMessages.properties; empty when there is no such file. */
+    private Map<String, String> userMessages = Map.of();
+
+    Map<String, String> getUserMessages() { return userMessages; }
+
+    void setUserMessages(Map<String, String> userMessages) { this.userMessages = userMessages; }
 
     public AptContext(ProcessingEnvironment processingEnv) {
         this.processingEnv = processingEnv;
