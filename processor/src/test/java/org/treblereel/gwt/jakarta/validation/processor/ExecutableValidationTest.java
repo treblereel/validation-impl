@@ -307,4 +307,57 @@ class ExecutableValidationTest {
         String source = generated(compilation, "t.OrderRepoExecutableValidator");
         assertTrue(source.contains("t.OrderValidator.INSTANCE.validateInto("), source);
     }
+
+    private static final JavaFileObject MAX_WORDS = JavaFileObjects.forSourceString("t.MaxWords", IMPORTS
+            + "import java.lang.annotation.*;\n"
+            + "@Constraint(validatedBy = MaxWordsValidator.class)\n"
+            + "@Target({ElementType.FIELD, ElementType.METHOD, ElementType.PARAMETER})\n"
+            + "@Retention(RetentionPolicy.RUNTIME)\n"
+            + "public @interface MaxWords {\n"
+            + "  int max();\n"
+            + "  String message() default \"must have at most {max} words\";\n"
+            + "  Class<?>[] groups() default {};\n"
+            + "  Class<? extends Payload>[] payload() default {};\n"
+            + "}\n");
+
+    private static final JavaFileObject MAX_WORDS_VALIDATOR = JavaFileObjects.forSourceString(
+            "t.MaxWordsValidator", IMPORTS
+            + "public class MaxWordsValidator implements ConstraintValidator<MaxWords, String> {\n"
+            + "  private int max;\n"
+            + "  public void initialize(int max) { this.max = max; }\n"
+            + "  public boolean isValid(String value, ConstraintValidatorContext context) {\n"
+            + "    return value == null || value.trim().split(\"\\\\s+\").length <= max;\n"
+            + "  }\n"
+            + "}\n");
+
+    @Test
+    void customConstraintsOnParametersAndReturnValue() throws IOException {
+        Compilation compilation = compile(MAX_WORDS, MAX_WORDS_VALIDATOR,
+                JavaFileObjects.forSourceString("t.OrderService", IMPORTS
+                        + "@Svc public class OrderService {\n"
+                        + "  @MaxWords(max = 3) public String tag(@MaxWords(max = 2) String label) { return label; }\n"
+                        + "}\n"));
+
+        assertThat(compilation).succeeded();
+        String source = generated(compilation, "t.OrderServiceExecutableValidator");
+        assertTrue(source.contains("t.MaxWordsValidator validator = new t.MaxWordsValidator();"), source);
+        assertTrue(source.contains("validator.initialize(2);"), source);
+        assertTrue(source.contains("validator.initialize(3);"), source);
+        assertTrue(source.contains("ConstraintValidatorContextImpl("), source);
+        assertTrue(source.contains("\"must have at most {max} words\", value, \"max\", \"2\""), source);
+        assertTrue(source.contains("tag_0Parameters("), source);
+        assertTrue(source.contains("tag_0ReturnValue("), source);
+    }
+
+    @Test
+    void customValidatorThatCannotTakeTheParameterTypeIsAnError() {
+        Compilation compilation = compile(MAX_WORDS, MAX_WORDS_VALIDATOR,
+                JavaFileObjects.forSourceString("t.OrderService", IMPORTS
+                        + "@Svc public class OrderService {\n"
+                        + "  public void count(@MaxWords(max = 2) Integer words) {}\n"
+                        + "}\n"));
+
+        assertThat(compilation).hadErrorContaining(
+                "Validator t.MaxWordsValidator cannot validate parameter 'words' of type java.lang.Integer");
+    }
 }
