@@ -17,16 +17,21 @@
 package org.treblereel.gwt.jakarta.validation.constraints;
 
 public class MinValidator {
-    private long min;
+    private DecimalNumber min;
 
-    public void initialize(long min) { this.min = min; }
+    public void initialize(long min) { this.min = DecimalNumber.parse(Long.toString(min)); }
 
     public boolean isValid(Object value) {
         if (value == null) return true;
         if (value instanceof Number) {
-            double val = ((Number) value).doubleValue();
-            return val >= min;
+            DecimalNumber number = DecimalNumber.of((Number) value);
+            if (number == null) return isPositiveInfinity((Number) value);
+            return number.compareTo(min) >= 0;
         }
         return true;
+    }
+
+    private static boolean isPositiveInfinity(Number value) {
+        return value.doubleValue() == Double.POSITIVE_INFINITY;
     }
 }

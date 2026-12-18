@@ -19,7 +19,14 @@ package org.treblereel.gwt.jakarta.validation.constraints;
 public class PositiveValidator {
     public boolean isValid(Object value) {
         if (value == null) return true;
-        if (value instanceof Number) return ((Number) value).doubleValue() > 0;
+        if (value instanceof Number) {
+            DecimalNumber number = DecimalNumber.of((Number) value);
+            if (number == null) {
+                // NaN is invalid; infinities have a sign
+                return ((Number) value).doubleValue() == Double.POSITIVE_INFINITY;
+            }
+            return number.signum() > 0;
+        }
         return true;
     }
 }

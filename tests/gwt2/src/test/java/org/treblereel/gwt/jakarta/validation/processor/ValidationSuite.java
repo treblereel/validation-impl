@@ -33,6 +33,8 @@ public class ValidationSuite {
         suite.addTestSuite(GroupBeanValidatorTest.class);
         suite.addTestSuite(CustomConstraintBeanValidatorTest.class);
         suite.addTestSuite(ValidatorFactoryTest.class);
+        suite.addTestSuite(HierarchyValidatorTest.class);
+        suite.addTestSuite(GraphValidatorTest.class);
 
         return suite;
     }

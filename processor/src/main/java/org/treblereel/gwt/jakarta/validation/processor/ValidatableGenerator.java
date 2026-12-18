@@ -20,29 +20,58 @@ import freemarker.template.Configuration;
 import freemarker.template.Template;
 
 import javax.annotation.processing.Filer;
+import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.*;
+import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.WildcardType;
+import javax.lang.model.util.ElementFilter;
+import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
 import javax.tools.JavaFileObject;
 import java.io.Writer;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+/**
+ * Generates {@code <Bean>Validator} for a bean.
+ *
+ * <p>Anything the generated code cannot honour is reported as a compile error rather than
+ * skipped: a validator that silently ignores a constraint reports invalid beans as valid.
+ */
 public class ValidatableGenerator {
 
+    private static final Set<String> COMMON_ATTRIBUTES = Set.of("message", "groups", "payload");
+    private static final Set<String> CONTAINER_TYPES = Set.of(
+            "java.lang.Iterable", "java.util.Map", "java.util.Optional");
+    private static final Pattern MESSAGE_PARAMETER = Pattern.compile("\\{([^{}]+)}");
+
     private final AptContext context;
+    private final AnnotationSupport annotations;
     private final Configuration freemarkerConfig;
+
+    /** Errors reported while building the bean currently being processed. */
+    private int errors;
+    /** Package of the bean being processed, where its validator is generated. */
+    private String currentPackage;
 
     public ValidatableGenerator(AptContext context) {
         this.context = context;
+        this.annotations = new AnnotationSupport(context.getProcessingEnv());
         this.freemarkerConfig = new Configuration(Configuration.VERSION_2_3_30);
         this.freemarkerConfig.setClassLoaderForTemplateLoading(
                 getClass().getClassLoader(), "templates");
     }
 
-    public void generate(TypeElement beanElement) {
+    /** Generates the validator; returns false when the bean was rejected or generation failed. */
+    public boolean generate(TypeElement beanElement) {
         BeanInfo beanInfo = buildBeanInfo(beanElement);
+        if (beanInfo == null) {
+            return false;
+        }
 
         try {
             Map<String, Object> model = new HashMap<>();
@@ -55,293 +84,745 @@ public class ValidatableGenerator {
                     ? validatorName
                     : beanInfo.getPackageName() + "." + validatorName;
 
-            Filer filer = context.getProcessingEnv().getFiler();
+            Filer filer = env().getFiler();
             JavaFileObject sourceFile = filer.createSourceFile(qualifiedName, beanElement);
             Template template = freemarkerConfig.getTemplate("validator.ftl");
 
             try (Writer writer = sourceFile.openWriter()) {
                 template.process(model, writer);
             }
+            return true;
         } catch (Exception e) {
-            context.getProcessingEnv().getMessager().printMessage(
-                    Diagnostic.Kind.ERROR,
+            env().getMessager().printMessage(Diagnostic.Kind.ERROR,
                     "Failed to generate validator: " + e.getMessage(), beanElement);
+            return false;
         }
     }
 
+    /** Builds the bean model; returns null if the bean uses anything that is not supported. */
     BeanInfo buildBeanInfo(TypeElement element) {
-        String packageName = context.getProcessingEnv().getElementUtils()
+        errors = 0;
+        String packageName = env().getElementUtils()
                 .getPackageOf(element).getQualifiedName().toString();
         String simpleName = element.getSimpleName().toString();
 
-        List<PropertyInfo> properties = new ArrayList<>();
+        currentPackage = packageName;
 
-        for (Element enclosed : element.getEnclosedElements()) {
-            if (enclosed.getKind() != ElementKind.FIELD) continue;
-            VariableElement field = (VariableElement) enclosed;
-
-            List<ConstraintInfo> constraints = extractConstraints(field);
-            boolean cascaded = hasValidAnnotation(field);
-
-            if (constraints.isEmpty() && !cascaded) continue;
-
-            String fieldName = field.getSimpleName().toString();
-            String getterName = findGetter(element, fieldName, field.asType());
-
-            if (getterName == null) {
-                context.getProcessingEnv().getMessager().printMessage(
-                        Diagnostic.Kind.ERROR,
-                        "No getter found for constrained field '" + fieldName + "'", field);
-                continue;
-            }
-
-            String cascadedValidatorFqn = null;
-            if (cascaded) {
-                TypeElement fieldTypeElement = asTypeElement(field.asType());
-                if (fieldTypeElement != null) {
-                    String pkg = context.getProcessingEnv().getElementUtils()
-                            .getPackageOf(fieldTypeElement).getQualifiedName().toString();
-                    String simple = fieldTypeElement.getSimpleName().toString();
-                    cascadedValidatorFqn = pkg.isEmpty()
-                            ? simple + "Validator"
-                            : pkg + "." + simple + "Validator";
-                }
-            }
-
-            String returnType;
-            if (cascaded) {
-                TypeElement fieldTypeElement = asTypeElement(field.asType());
-                returnType = fieldTypeElement != null
-                        ? fieldTypeElement.getQualifiedName().toString()
-                        : field.asType().toString();
-            } else {
-                returnType = field.asType().toString();
-            }
-
-            properties.add(new PropertyInfo(fieldName, getterName,
-                    returnType, constraints, cascaded, cascadedValidatorFqn));
+        if (element.getNestingKind() != NestingKind.TOP_LEVEL) {
+            error("Nested classes are not supported as validated beans yet; move '"
+                    + simpleName + "' to a top-level class", element);
+        }
+        if (hasAnnotation(element, AnnotationSupport.GROUP_SEQUENCE)) {
+            error("Redefining the default group with @GroupSequence is not supported yet", element);
+        }
+        for (TypeElement type : typeHierarchy(element)) {
+            checkExecutables(element, type);
         }
 
-        return new BeanInfo(element, packageName, simpleName, properties);
+        List<PropertyInfo> properties = new ArrayList<>();
+        Set<String> methodNames = new HashSet<>();
+        for (VariableElement field : hierarchyFields(element)) {
+            PropertyInfo property = buildProperty(element, field, methodNames);
+            if (property != null) {
+                properties.add(property);
+            }
+        }
+
+        return errors == 0 ? new BeanInfo(element, packageName, simpleName, properties) : null;
+    }
+
+    private PropertyInfo buildProperty(TypeElement bean, VariableElement field, Set<String> methodNames) {
+        checkContainerElements(field, field.asType(), true);
+        for (AnnotationMirror annotation : field.getAnnotationMirrors()) {
+            String name = AnnotationSupport.nameOf(annotation);
+            if (name.equals(AnnotationSupport.CONVERT_GROUP) || name.equals(AnnotationSupport.CONVERT_GROUP + ".List")) {
+                error("Group conversion (@ConvertGroup) is not supported yet", field, annotation);
+            }
+        }
+
+        List<ConstraintInfo> constraints = extractConstraints(field);
+        boolean cascaded = hasValidAnnotation(field);
+        if (constraints.isEmpty() && !cascaded) {
+            return null;
+        }
+
+        String fieldName = field.getSimpleName().toString();
+        if (field.getModifiers().contains(Modifier.STATIC)) {
+            error("Constraints on static field '" + fieldName + "' are not supported", field);
+            return null;
+        }
+
+        ExecutableElement getter = findGetter(bean, fieldName);
+        if (getter == null) {
+            error("No getter found for constrained field '" + fieldName + "'", field);
+            return null;
+        }
+        if (getter.getModifiers().contains(Modifier.PRIVATE)) {
+            error("Getter '" + getter.getSimpleName() + "' of constrained field '" + fieldName
+                    + "' must not be private", getter);
+            return null;
+        }
+        TypeElement getterOwner = (TypeElement) getter.getEnclosingElement();
+        if (!getter.getModifiers().contains(Modifier.PUBLIC) && !packageOf(getterOwner).equals(currentPackage)) {
+            error("Getter '" + getter.getSimpleName() + "' declared in " + getterOwner.getQualifiedName()
+                    + " is not accessible from package '" + currentPackage + "' where "
+                    + bean.getSimpleName() + "Validator is generated; make it public", bean);
+            return null;
+        }
+
+        // A field hidden by a subclass field of the same name still needs its own method.
+        String methodName = "validate_" + fieldName;
+        if (!methodNames.add(methodName)) {
+            methodName = methodName + "_" + field.getEnclosingElement().getSimpleName();
+            methodNames.add(methodName);
+        }
+
+        String cascadedValidatorFqn = null;
+        String returnType = field.asType().toString();
+        String cascadeKind = null;
+        if (cascaded) {
+            Cascade cascade = cascadeTarget(field, true);
+            if (cascade == null) {
+                return null;
+            }
+            TypeElement target = cascade.target();
+            String pkg = packageOf(target);
+            String validator = target.getSimpleName() + "Validator";
+            cascadedValidatorFqn = pkg.isEmpty() ? validator : pkg + "." + validator;
+            returnType = target.getQualifiedName().toString();
+            cascadeKind = cascade.kind();
+        }
+
+        return new PropertyInfo(fieldName, getter.getSimpleName().toString(),
+                returnType, constraints, cascaded, cascadedValidatorFqn, methodName, cascadeKind);
     }
 
     Set<TypeElement> collectCascadedTypes(TypeElement element) {
         Set<TypeElement> result = new LinkedHashSet<>();
-        for (Element enclosed : element.getEnclosedElements()) {
-            if (enclosed.getKind() != ElementKind.FIELD) continue;
-            if (hasValidAnnotation(enclosed)) {
-                TypeElement fieldType = asTypeElement(enclosed.asType());
-                if (fieldType != null) {
-                    result.add(fieldType);
+        for (VariableElement field : hierarchyFields(element)) {
+            if (hasValidAnnotation(field)) {
+                Cascade cascade = cascadeTarget(field, false);
+                if (cascade != null) {
+                    result.add(cascade.target());
                 }
             }
         }
         return result;
     }
 
-    private boolean hasValidAnnotation(Element element) {
-        for (AnnotationMirror am : element.getAnnotationMirrors()) {
-            if (am.getAnnotationType().toString().equals("jakarta.validation.Valid")) {
+    // ---------------------------------------------------------------- unsupported features
+
+    /** Fields of the bean and its superclasses, the top-most superclass first. */
+    private List<VariableElement> hierarchyFields(TypeElement element) {
+        Deque<TypeElement> classes = new ArrayDeque<>();
+        for (TypeElement type = element; type != null; type = superclassOf(type)) {
+            classes.push(type);
+        }
+        List<VariableElement> fields = new ArrayList<>();
+        for (TypeElement type : classes) {
+            fields.addAll(ElementFilter.fieldsIn(type.getEnclosedElements()));
+        }
+        return fields;
+    }
+
+    private static TypeElement superclassOf(TypeElement type) {
+        TypeMirror superType = type.getSuperclass();
+        if (superType.getKind() != TypeKind.DECLARED) {
+            return null;
+        }
+        TypeElement superElement = (TypeElement) ((DeclaredType) superType).asElement();
+        return superElement.getQualifiedName().contentEquals("java.lang.Object") ? null : superElement;
+    }
+
+    /** The bean, its superclasses and every interface they implement, excluding Object. */
+    private Set<TypeElement> typeHierarchy(TypeElement element) {
+        Set<TypeElement> result = new LinkedHashSet<>();
+        Deque<TypeElement> queue = new ArrayDeque<>();
+        queue.add(element);
+        while (!queue.isEmpty()) {
+            TypeElement type = queue.poll();
+            if (type.getQualifiedName().contentEquals("java.lang.Object") || !result.add(type)) {
+                continue;
+            }
+            for (TypeMirror superType : env().getTypeUtils().directSupertypes(type.asType())) {
+                queue.add((TypeElement) ((DeclaredType) superType).asElement());
+            }
+        }
+        return result;
+    }
+
+    /** Getter, method and parameter constraints anywhere in the hierarchy: only fields are supported. */
+    private void checkExecutables(TypeElement bean, TypeElement type) {
+        for (Element member : type.getEnclosedElements()) {
+            if (!(member instanceof ExecutableElement executable)) {
+                continue;
+            }
+            // Report inherited members on the bean: their own source may not be part of this compilation.
+            Element where = type.equals(bean) ? executable : bean;
+            String origin = type.equals(bean) ? "" : " (" + type.getQualifiedName() + "." + executable.getSimpleName() + ")";
+            if (annotations.hasConstraintOrValid(executable)) {
+                error("Constraints on methods are not supported; annotate the field instead" + origin, where);
+            }
+            for (VariableElement parameter : executable.getParameters()) {
+                if (annotations.hasConstraintOrValid(parameter)) {
+                    error("Method and constructor parameter constraints are not supported" + origin,
+                            type.equals(bean) ? parameter : bean);
+                }
+            }
+        }
+    }
+
+    /**
+     * Rejects constraints on type arguments such as {@code List<@NotBlank String>}. Arrays are not
+     * inspected: javac also places a declaration constraint like {@code @Size String[] f} on the
+     * array's element type, which is indistinguishable from a container-element constraint.
+     */
+    private void checkContainerElements(VariableElement field, TypeMirror type, boolean topLevel) {
+        if (!topLevel) {
+            for (AnnotationMirror annotation : type.getAnnotationMirrors()) {
+                if (annotations.isValid(annotation) || annotations.isConstraint(annotation)) {
+                    error("Container element constraints such as List<@NotBlank String> are not"
+                            + " supported yet (field '" + field.getSimpleName() + "')", field);
+                    return;
+                }
+            }
+        }
+        if (type instanceof DeclaredType declared) {
+            for (TypeMirror argument : declared.getTypeArguments()) {
+                checkContainerElements(field, argument, false);
+            }
+        } else if (type instanceof WildcardType wildcard) {
+            if (wildcard.getExtendsBound() != null) {
+                checkContainerElements(field, wildcard.getExtendsBound(), false);
+            }
+            if (wildcard.getSuperBound() != null) {
+                checkContainerElements(field, wildcard.getSuperBound(), false);
+            }
+        }
+    }
+
+    /**
+     * How a {@code @Valid} property is traversed ({@code BEAN}, {@code LIST}, {@code ITERABLE},
+     * {@code MAP} values, {@code ARRAY}, {@code OPTIONAL}) and the bean type validated in it.
+     */
+    record Cascade(String kind, TypeElement target) {
+    }
+
+    /** Cascade of a {@code @Valid} field, or null (reported when {@code report} is set). */
+    private Cascade cascadeTarget(VariableElement field, boolean report) {
+        TypeMirror type = field.asType();
+        String kind;
+        TypeMirror elementType;
+
+        if (type instanceof ArrayType array) {
+            kind = "ARRAY";
+            elementType = array.getComponentType();
+        } else if (!(type instanceof DeclaredType)) {
+            return rejectCascade(field, report, "type " + type);
+        } else {
+            DeclaredType map = asSupertype(type, "java.util.Map");
+            DeclaredType iterable = asSupertype(type, "java.lang.Iterable");
+            DeclaredType optional = asSupertype(type, "java.util.Optional");
+            if (map != null) {
+                kind = "MAP";
+                elementType = typeArgument(map, 1);
+            } else if (optional != null) {
+                kind = "OPTIONAL";
+                elementType = typeArgument(optional, 0);
+            } else if (iterable != null) {
+                kind = asSupertype(type, "java.util.List") != null ? "LIST" : "ITERABLE";
+                elementType = typeArgument(iterable, 0);
+            } else {
+                kind = "BEAN";
+                elementType = type;
+            }
+        }
+
+        if (elementType instanceof WildcardType wildcard) {
+            elementType = wildcard.getExtendsBound();
+        }
+        if (elementType == null) {
+            return rejectCascade(field, report, "containers without a concrete element type");
+        }
+        if (!(elementType instanceof DeclaredType declared)) {
+            return rejectCascade(field, report, "elements of type " + elementType);
+        }
+        if (!kind.equals("BEAN") && isContainer(elementType)) {
+            return rejectCascade(field, report, "nested containers");
+        }
+
+        TypeElement target = (TypeElement) declared.asElement();
+        String pkg = packageOf(target);
+        String what = kind.equals("BEAN") ? "" : "elements of ";
+        if (target.getKind() != ElementKind.CLASS) {
+            return rejectCascade(field, report, what + target.getKind().toString().toLowerCase(Locale.ROOT) + " types");
+        } else if (pkg.startsWith("java.") || pkg.startsWith("javax.")) {
+            return rejectCascade(field, report, what + "JDK types");
+        } else if (target.getNestingKind() != NestingKind.TOP_LEVEL) {
+            return rejectCascade(field, report, what + "nested classes");
+        }
+        return new Cascade(kind, target);
+    }
+
+    private Cascade rejectCascade(VariableElement field, boolean report, String reason) {
+        if (report) {
+            error("@Valid on field '" + field.getSimpleName() + "' is not supported for "
+                    + reason + " yet", field);
+        }
+        return null;
+    }
+
+    /** {@code type} viewed as {@code fqn} with resolved type arguments, or null if it is not one. */
+    private DeclaredType asSupertype(TypeMirror type, String fqn) {
+        Types types = env().getTypeUtils();
+        TypeElement wanted = env().getElementUtils().getTypeElement(fqn);
+        if (wanted == null) {
+            return null;
+        }
+        Deque<TypeMirror> queue = new ArrayDeque<>();
+        queue.add(type);
+        while (!queue.isEmpty()) {
+            TypeMirror current = queue.poll();
+            if (current instanceof DeclaredType declared
+                    && types.isSameType(types.erasure(current), types.erasure(wanted.asType()))) {
+                return declared;
+            }
+            queue.addAll(types.directSupertypes(current));
+        }
+        return null;
+    }
+
+    private static TypeMirror typeArgument(DeclaredType type, int index) {
+        List<? extends TypeMirror> arguments = type.getTypeArguments();
+        return arguments.size() > index ? arguments.get(index) : null;
+    }
+
+    private boolean isContainer(TypeMirror type) {
+        Types types = env().getTypeUtils();
+        for (String container : CONTAINER_TYPES) {
+            TypeElement containerElement = env().getElementUtils().getTypeElement(container);
+            if (containerElement != null
+                    && types.isAssignable(types.erasure(type), types.erasure(containerElement.asType()))) {
                 return true;
             }
         }
         return false;
     }
 
-    private TypeElement asTypeElement(TypeMirror typeMirror) {
-        if (typeMirror.getKind() != TypeKind.DECLARED) return null;
-        Element element = ((DeclaredType) typeMirror).asElement();
-        if (element.getKind() == ElementKind.CLASS) {
-            return (TypeElement) element;
-        }
-        return null;
-    }
+    // ---------------------------------------------------------------- constraints
 
-    private String findGetter(TypeElement type, String fieldName, TypeMirror fieldType) {
-        String capitalized = Character.toUpperCase(fieldName.charAt(0)) + fieldName.substring(1);
-        String getName = "get" + capitalized;
-        String isName = "is" + capitalized;
-
-        for (Element enclosed : type.getEnclosedElements()) {
-            if (enclosed.getKind() != ElementKind.METHOD) continue;
-            ExecutableElement method = (ExecutableElement) enclosed;
-            if (!method.getParameters().isEmpty()) continue;
-            if (method.getModifiers().contains(Modifier.STATIC)) continue;
-
-            String methodName = method.getSimpleName().toString();
-            if (methodName.equals(getName) || methodName.equals(isName)) {
-                return methodName;
-            }
-        }
-        return null;
-    }
-
-    private List<ConstraintInfo> extractConstraints(Element element) {
+    private List<ConstraintInfo> extractConstraints(VariableElement field) {
         List<ConstraintInfo> constraints = new ArrayList<>();
 
-        for (AnnotationMirror annotation : element.getAnnotationMirrors()) {
-            String annotationName = annotation.getAnnotationType().toString();
+        for (AnnotationMirror annotation : field.getAnnotationMirrors()) {
+            if (annotations.isConstraintContainer(annotation)) {
+                error("Repeated constraints (@" + annotationDisplayName(annotation)
+                        + ") are not supported yet", field, annotation);
+                continue;
+            }
+            if (!annotations.isConstraint(annotation)) {
+                continue;
+            }
+
+            String annotationName = AnnotationSupport.nameOf(annotation);
             ConstraintValidatorRegistry.ConstraintMapping mapping =
                     ConstraintValidatorRegistry.getMapping(annotationName);
-
-            if (mapping == null) {
-                mapping = discoverCustomValidator(annotation);
+            boolean builtIn = mapping != null;
+            if (!builtIn) {
+                mapping = discoverCustomValidator(field, annotation);
                 if (mapping == null) continue;
             }
 
-            String messageTemplate = getAnnotationValue(annotation, "message",
-                    "{" + annotationName + ".message}");
+            String defaultTemplate = "{" + annotationName + ".message}";
+            AnnotationValue messageValue = annotations.value(annotation, "message");
+            String messageTemplate = messageValue != null && messageValue.getValue() instanceof String s
+                    ? s : defaultTemplate;
 
-            Map<String, String> rawParams = new HashMap<>();
+            if (!checkAttributes(field, annotation, mapping, builtIn, messageTemplate)) continue;
+
             List<String> initArgs = new ArrayList<>();
             for (String paramName : mapping.initParameterNames) {
-                AnnotationValue value = getAnnotationElementValue(annotation, paramName);
-                if (value != null) {
-                    initArgs.add(formatAsJavaLiteral(value));
-                    rawParams.put(paramName, value.getValue().toString());
+                String literal = formatAsJavaLiteral(annotations.value(annotation, paramName));
+                if (literal == null) {
+                    error("Attribute '" + paramName + "' of @" + AnnotationSupport.simpleNameOf(annotation)
+                            + " cannot be passed to initialize(...): array and annotation values"
+                            + " are not supported", field, annotation);
+                    break;
                 }
+                initArgs.add(literal);
             }
+            if (initArgs.size() != mapping.initParameterNames.size()) continue;
 
-            String message;
-            boolean isDefaultTemplate = messageTemplate.startsWith("{") && messageTemplate.endsWith("}");
-            if (isDefaultTemplate) {
-                message = DefaultConstraintMessages.resolve(annotationName, rawParams);
-            } else {
-                message = messageTemplate;
+            String message = resolveMessage(field, annotation, builtIn, messageTemplate, defaultTemplate);
+            if (message == null) continue;
+
+            List<String> contextParameters = new ArrayList<>();
+            if (mapping.usesContext) {
+                annotations.messageParameters(annotation).forEach((name, value) -> {
+                    contextParameters.add(escapeJavaString(name));
+                    contextParameters.add(escapeJavaString(value));
+                });
             }
-
-            List<String> groups = extractGroups(annotation);
 
             constraints.add(new ConstraintInfo(
                     mapping.validatorSimpleName, mapping.validatorPackage,
                     escapeJavaString(message), escapeJavaString(messageTemplate),
-                    initArgs, groups));
+                    initArgs, extractGroups(annotation), mapping.usesContext, contextParameters));
         }
 
         return constraints;
     }
 
-    private ConstraintValidatorRegistry.ConstraintMapping discoverCustomValidator(
-            AnnotationMirror annotation) {
-        TypeElement annotationType = (TypeElement) annotation.getAnnotationType().asElement();
-
-        AnnotationMirror constraintMeta = null;
-        for (AnnotationMirror meta : annotationType.getAnnotationMirrors()) {
-            if (meta.getAnnotationType().toString().equals("jakarta.validation.Constraint")) {
-                constraintMeta = meta;
-                break;
+    /**
+     * Explicit attributes that never reach the validator would be silently ignored. A custom
+     * constraint's attribute is also used when its message references it, or when the
+     * validator gets a context (templates it adds may reference any attribute).
+     */
+    private boolean checkAttributes(VariableElement field, AnnotationMirror annotation,
+                                    ConstraintValidatorRegistry.ConstraintMapping mapping,
+                                    boolean builtIn, String messageTemplate) {
+        boolean ok = true;
+        for (String attribute : annotations.explicitValues(annotation).keySet()) {
+            if (COMMON_ATTRIBUTES.contains(attribute) || mapping.initParameterNames.contains(attribute)) {
+                continue;
             }
+            if (!builtIn && (mapping.usesContext || messageTemplate.contains("{" + attribute + "}"))) {
+                continue;
+            }
+            String constraint = "@" + AnnotationSupport.simpleNameOf(annotation);
+            if (builtIn) {
+                error("Attribute '" + attribute + "' of " + constraint
+                        + " is not supported by this implementation", field, annotation);
+            } else {
+                error("Attribute '" + attribute + "' of " + constraint + " is not passed to "
+                        + mapping.validatorSimpleName + ": add a parameter named '" + attribute
+                        + "' to its initialize(...) method", field, annotation);
+            }
+            ok = false;
         }
-        if (constraintMeta == null) return null;
+        return ok;
+    }
 
-        AnnotationValue validatedByValue = getAnnotationElementValue(constraintMeta, "validatedBy");
-        if (validatedByValue == null) return null;
+    /**
+     * Resolves the message at compile time: {@code {attribute}} placeholders are replaced with
+     * attribute values. Resource-bundle keys cannot be resolved, so they are rejected.
+     */
+    private String resolveMessage(VariableElement field, AnnotationMirror annotation, boolean builtIn,
+                                  String messageTemplate, String defaultTemplate) {
+        Map<String, String> parameters = annotations.messageParameters(annotation);
+        String text = messageTemplate;
+        if (builtIn && messageTemplate.equals(defaultTemplate)) {
+            text = DefaultConstraintMessages.template(AnnotationSupport.nameOf(annotation), parameters);
+        }
 
+        Matcher matcher = MESSAGE_PARAMETER.matcher(text);
+        StringBuilder result = new StringBuilder();
+        while (matcher.find()) {
+            String token = matcher.group(1);
+            String replacement = parameters.get(token);
+            if (replacement == null && token.contains(".")) {
+                error("Message key " + matcher.group() + " of @" + AnnotationSupport.simpleNameOf(annotation)
+                        + " cannot be resolved: resource bundles are not supported, use a literal message",
+                        field, annotation);
+                return null;
+            }
+            matcher.appendReplacement(result,
+                    Matcher.quoteReplacement(replacement != null ? replacement : matcher.group()));
+        }
+        matcher.appendTail(result);
+        return result.toString();
+    }
+
+    private ConstraintValidatorRegistry.ConstraintMapping discoverCustomValidator(
+            VariableElement field, AnnotationMirror annotation) {
+        TypeElement annotationType = (TypeElement) annotation.getAnnotationType().asElement();
+        String constraint = "@" + annotationType.getSimpleName();
+
+        AnnotationMirror constraintMeta = annotations.constraintMetaAnnotation(annotation);
+        AnnotationValue validatedByValue = constraintMeta == null
+                ? null : annotations.value(constraintMeta, "validatedBy");
         @SuppressWarnings("unchecked")
-        List<? extends AnnotationValue> validators =
-                (List<? extends AnnotationValue>) validatedByValue.getValue();
-        if (validators.isEmpty()) return null;
+        List<? extends AnnotationValue> validators = validatedByValue == null
+                ? List.of() : (List<? extends AnnotationValue>) validatedByValue.getValue();
+
+        if (validators.isEmpty()) {
+            error(constraint + " has no validator in this implementation (composed constraints"
+                    + " and constraints without validatedBy are not supported yet)", field, annotation);
+            return null;
+        }
+        if (validators.size() > 1) {
+            error(constraint + " declares several validators; only one validator per constraint"
+                    + " is supported", field, annotation);
+            return null;
+        }
 
         TypeMirror validatorType = (TypeMirror) validators.get(0).getValue();
-        TypeElement validatorElement = (TypeElement) context.getProcessingEnv()
-                .getTypeUtils().asElement(validatorType);
-        if (validatorElement == null) return null;
-
-        String validatorSimpleName = validatorElement.getSimpleName().toString();
-        String validatorPackage = context.getProcessingEnv().getElementUtils()
-                .getPackageOf(validatorElement).getQualifiedName().toString();
-
-        List<String> initParamNames = findInitializeParams(validatorElement);
-
-        return new ConstraintValidatorRegistry.ConstraintMapping(
-                validatorSimpleName, validatorPackage,
-                initParamNames.toArray(new String[0]));
-    }
-
-    private List<String> findInitializeParams(TypeElement validatorElement) {
-        TypeElement annotationTypeElement = context.getProcessingEnv().getElementUtils()
-                .getTypeElement("java.lang.annotation.Annotation");
-        TypeMirror annotationTypeMirror = annotationTypeElement != null
-                ? annotationTypeElement.asType() : null;
-
-        for (Element enclosed : validatorElement.getEnclosedElements()) {
-            if (enclosed.getKind() != ElementKind.METHOD) continue;
-            ExecutableElement method = (ExecutableElement) enclosed;
-            if (!method.getSimpleName().toString().equals("initialize")) continue;
-            if (method.getParameters().isEmpty()) continue;
-
-            if (method.getParameters().size() == 1 && annotationTypeMirror != null) {
-                TypeMirror paramType = method.getParameters().get(0).asType();
-                if (context.getProcessingEnv().getTypeUtils()
-                        .isSubtype(paramType, annotationTypeMirror)) {
-                    continue;
-                }
-            }
-
-            List<String> paramNames = new ArrayList<>();
-            for (VariableElement param : method.getParameters()) {
-                paramNames.add(param.getSimpleName().toString());
-            }
-            return paramNames;
+        TypeElement validatorElement = (TypeElement) env().getTypeUtils().asElement(validatorType);
+        if (validatorElement == null) {
+            error("Cannot resolve the validator of " + constraint, field, annotation);
+            return null;
         }
-        return Collections.emptyList();
+        String validatorName = validatorElement.getQualifiedName().toString();
+
+        if (validatorElement.getModifiers().contains(Modifier.PRIVATE)
+                || (validatorElement.getNestingKind() == NestingKind.MEMBER
+                && !validatorElement.getModifiers().contains(Modifier.STATIC))) {
+            error("Validator " + validatorName + " must be a top-level or static nested, non-private class",
+                    field, annotation);
+            return null;
+        }
+
+        List<ExecutableElement> methods = ElementFilter.methodsIn(
+                env().getElementUtils().getAllMembers(validatorElement));
+        Boolean usesContext = selectIsValid(field, annotation, validatorName, methods);
+        if (usesContext == null) {
+            return null;
+        }
+
+        List<String> initParamNames = findInitializeParams(field, annotation, annotationType,
+                validatorElement, methods);
+        if (initParamNames == null) {
+            return null;
+        }
+
+        String pkg = env().getElementUtils().getPackageOf(validatorElement).getQualifiedName().toString();
+        String nameInPackage = pkg.isEmpty() ? validatorName : validatorName.substring(pkg.length() + 1);
+        return new ConstraintValidatorRegistry.ConstraintMapping(
+                nameInPackage, pkg, usesContext, initParamNames.toArray(new String[0]));
     }
 
+    /**
+     * Picks how the generated code calls the validator for this field: {@code isValid(value)}
+     * (false) is preferred, then the standard {@code isValid(value, context)} (true). The value
+     * parameter must accept the field type. Returns null after reporting when neither fits.
+     */
+    private Boolean selectIsValid(VariableElement field, AnnotationMirror annotation,
+                                  String validatorName, List<ExecutableElement> methods) {
+        Types types = env().getTypeUtils();
+        TypeElement contextElement = env().getElementUtils()
+                .getTypeElement(AnnotationSupport.CONSTRAINT_VALIDATOR_CONTEXT);
+        TypeMirror fieldType = field.asType();
+        boolean contextFits = false;
+        List<String> rejected = new ArrayList<>();
+
+        for (ExecutableElement method : methods) {
+            if (!method.getSimpleName().contentEquals("isValid")
+                    || method.getModifiers().contains(Modifier.STATIC)
+                    || method.getModifiers().contains(Modifier.PRIVATE)
+                    || ((TypeElement) method.getEnclosingElement()).getQualifiedName()
+                    .contentEquals(AnnotationSupport.CONSTRAINT_VALIDATOR)) {
+                continue;
+            }
+            List<? extends VariableElement> parameters = method.getParameters();
+            boolean withContext = parameters.size() == 2 && contextElement != null
+                    && types.isSameType(types.erasure(parameters.get(1).asType()), types.erasure(contextElement.asType()));
+            if (parameters.size() != 1 && !withContext) {
+                continue;
+            }
+            TypeMirror valueType = types.erasure(parameters.get(0).asType());
+            if (!types.isAssignable(fieldType, valueType)) {
+                rejected.add(valueType.toString());
+            } else if (!withContext) {
+                return false;
+            } else {
+                contextFits = true;
+            }
+        }
+        if (contextFits) {
+            return true;
+        }
+        error(rejected.isEmpty()
+                        ? "Validator " + validatorName + " declares neither isValid(value) nor"
+                        + " isValid(value, ConstraintValidatorContext)"
+                        : "Validator " + validatorName + " cannot validate field '" + field.getSimpleName()
+                        + "' of type " + fieldType + ": its isValid accepts " + String.join(", ", rejected),
+                field, annotation);
+        return null;
+    }
+
+    /**
+     * Parameter names of the validator's {@code initialize(...)}; each must name an attribute of
+     * the constraint. Returns null (after reporting) when they cannot be matched.
+     */
+    private List<String> findInitializeParams(VariableElement field, AnnotationMirror annotation,
+                                              TypeElement annotationType, TypeElement validatorElement,
+                                              List<ExecutableElement> methods) {
+        TypeElement annotationBase = env().getElementUtils().getTypeElement("java.lang.annotation.Annotation");
+        ExecutableElement initialize = null;
+        boolean annotationInitialize = false;
+
+        for (ExecutableElement method : methods) {
+            if (!method.getSimpleName().contentEquals("initialize") || method.getParameters().isEmpty()) {
+                continue;
+            }
+            boolean takesAnnotation = method.getParameters().size() == 1 && annotationBase != null
+                    && env().getTypeUtils().isAssignable(
+                    method.getParameters().get(0).asType(), annotationBase.asType());
+            if (takesAnnotation) {
+                // ConstraintValidator's own default initialize(A) is a no-op and harmless.
+                Element owner = method.getEnclosingElement();
+                if (!((TypeElement) owner).getQualifiedName().contentEquals("jakarta.validation.ConstraintValidator")) {
+                    annotationInitialize = true;
+                }
+            } else if (initialize == null) {
+                initialize = method;
+            }
+        }
+
+        String validatorName = validatorElement.getQualifiedName().toString();
+        if (initialize == null) {
+            if (annotationInitialize) {
+                error("Validator " + validatorName + " overrides initialize(Annotation), which is"
+                        + " never called (annotation instances are not available at runtime);"
+                        + " declare initialize(...) with parameters named after the attributes of @"
+                        + annotationType.getSimpleName() + " instead", field, annotation);
+                return null;
+            }
+            return Collections.emptyList();
+        }
+
+        List<String> names = new ArrayList<>();
+        for (VariableElement parameter : initialize.getParameters()) {
+            String name = parameter.getSimpleName().toString();
+            if (!annotations.hasAttribute(annotationType, name)) {
+                error("Parameter '" + name + "' of " + validatorName + ".initialize(...) does not"
+                        + " match any attribute of @" + annotationType.getSimpleName()
+                        + " (a validator from a library must be compiled with -parameters)",
+                        field, annotation);
+                return null;
+            }
+            names.add(name);
+        }
+        return names;
+    }
+
+    /**
+     * Groups that activate a constraint. No groups means {@code Default}; an explicit Default
+     * is kept. Validating a group also validates the groups it extends, so every known
+     * interface extending a declared group activates the constraint too. Without reflection
+     * the hierarchy can only be read at compile time: interfaces from other compilations that
+     * extend a group are not seen (see {@link AptContext#getKnownInterfaces()}).
+     */
     @SuppressWarnings("unchecked")
     private List<String> extractGroups(AnnotationMirror annotation) {
-        AnnotationValue groupsValue = getAnnotationElementValue(annotation, "groups");
-        if (groupsValue == null) return Collections.emptyList();
-
-        List<? extends AnnotationValue> groupList =
-                (List<? extends AnnotationValue>) groupsValue.getValue();
-        if (groupList.isEmpty()) return Collections.emptyList();
-
-        List<String> groups = new ArrayList<>();
-        for (AnnotationValue gv : groupList) {
-            TypeMirror groupType = (TypeMirror) gv.getValue();
-            String fqn = groupType.toString();
-            if (!"jakarta.validation.groups.Default".equals(fqn)) {
-                groups.add(fqn);
+        AnnotationValue groupsValue = annotations.value(annotation, "groups");
+        List<TypeMirror> declared = new ArrayList<>();
+        if (groupsValue != null) {
+            for (AnnotationValue group : (List<? extends AnnotationValue>) groupsValue.getValue()) {
+                declared.add((TypeMirror) group.getValue());
             }
         }
-        return groups;
+        if (declared.isEmpty()) {
+            declared.add(env().getElementUtils().getTypeElement(AnnotationSupport.DEFAULT_GROUP).asType());
+        }
+
+        Types types = env().getTypeUtils();
+        Set<String> groups = new LinkedHashSet<>();
+        for (TypeMirror group : declared) {
+            groups.add(types.erasure(group).toString());
+            for (TypeElement known : context.getKnownInterfaces()) {
+                if (!types.isSameType(types.erasure(known.asType()), types.erasure(group))
+                        && types.isSubtype(types.erasure(known.asType()), types.erasure(group))
+                        && isAccessibleFrom(known, currentPackage)) {
+                    groups.add(known.getQualifiedName().toString());
+                }
+            }
+        }
+        return new ArrayList<>(groups);
     }
 
-    private String getAnnotationValue(AnnotationMirror annotation, String key,
-                                       String defaultValue) {
-        AnnotationValue value = getAnnotationElementValue(annotation, key);
-        if (value == null) return defaultValue;
-        Object v = value.getValue();
-        return v instanceof String ? (String) v : defaultValue;
+    // ---------------------------------------------------------------- helpers
+
+    private static boolean hasAnnotation(Element element, String annotationName) {
+        for (AnnotationMirror annotation : element.getAnnotationMirrors()) {
+            if (AnnotationSupport.nameOf(annotation).equals(annotationName)) {
+                return true;
+            }
+        }
+        return false;
     }
 
-    private AnnotationValue getAnnotationElementValue(AnnotationMirror annotation, String key) {
-        for (Map.Entry<? extends ExecutableElement, ? extends AnnotationValue> entry :
-                context.getProcessingEnv().getElementUtils()
-                        .getElementValuesWithDefaults(annotation).entrySet()) {
-            if (entry.getKey().getSimpleName().toString().equals(key)) {
-                return entry.getValue();
+    private String packageOf(Element element) {
+        return env().getElementUtils().getPackageOf(element).getQualifiedName().toString();
+    }
+
+    /** Whether generated code in {@code pkg} can name {@code type}. */
+    private boolean isAccessibleFrom(TypeElement type, String pkg) {
+        boolean samePackage = packageOf(type).equals(pkg);
+        for (Element e = type; e instanceof TypeElement; e = e.getEnclosingElement()) {
+            Set<Modifier> modifiers = e.getModifiers();
+            if (modifiers.contains(Modifier.PRIVATE) || (!samePackage && !modifiers.contains(Modifier.PUBLIC))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean hasValidAnnotation(Element element) {
+        for (AnnotationMirror am : element.getAnnotationMirrors()) {
+            if (annotations.isValid(am)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private ExecutableElement findGetter(TypeElement type, String fieldName) {
+        String capitalized = Character.toUpperCase(fieldName.charAt(0)) + fieldName.substring(1);
+        String getName = "get" + capitalized;
+        String isName = "is" + capitalized;
+
+        // getAllMembers: the getter may be inherited, and an override in the bean wins.
+        for (ExecutableElement method : ElementFilter.methodsIn(env().getElementUtils().getAllMembers(type))) {
+            if (!method.getParameters().isEmpty()) continue;
+            if (method.getModifiers().contains(Modifier.STATIC)) continue;
+
+            String methodName = method.getSimpleName().toString();
+            if (methodName.equals(getName) || methodName.equals(isName)) {
+                return method;
             }
         }
         return null;
     }
 
+    private static String annotationDisplayName(AnnotationMirror container) {
+        Element type = container.getAnnotationType().asElement();
+        Element enclosing = type.getEnclosingElement();
+        return enclosing instanceof TypeElement
+                ? enclosing.getSimpleName() + "." + type.getSimpleName()
+                : type.getSimpleName().toString();
+    }
+
+    /** Java source literal for an attribute value, or null for values that cannot be passed (arrays). */
     private String formatAsJavaLiteral(AnnotationValue value) {
         Object v = value.getValue();
-        if (v instanceof String) {
-            return "\"" + escapeJavaString((String) v) + "\"";
-        } else if (v instanceof Boolean) {
-            return v.toString();
+        if (v instanceof String s) {
+            return "\"" + escapeJavaString(s) + "\"";
+        } else if (v instanceof Character c) {
+            return c == '\'' ? "'\\''" : "'" + escapeJavaString(String.valueOf(c)) + "'";
         } else if (v instanceof Long) {
             return v + "L";
-        } else if (v instanceof Integer) {
-            return v.toString();
-        } else if (v instanceof Double) {
+        } else if (v instanceof Double d) {
+            if (d.isNaN()) return "Double.NaN";
+            if (d.isInfinite()) return d > 0 ? "Double.POSITIVE_INFINITY" : "Double.NEGATIVE_INFINITY";
             return v + "D";
-        } else if (v instanceof Float) {
+        } else if (v instanceof Float f) {
+            if (f.isNaN()) return "Float.NaN";
+            if (f.isInfinite()) return f > 0 ? "Float.POSITIVE_INFINITY" : "Float.NEGATIVE_INFINITY";
             return v + "F";
+        } else if (v instanceof Byte) {
+            return "(byte) " + v;
+        } else if (v instanceof Short) {
+            return "(short) " + v;
+        } else if (v instanceof Integer || v instanceof Boolean) {
+            return v.toString();
+        } else if (v instanceof VariableElement enumConstant) {
+            return ((TypeElement) enumConstant.getEnclosingElement()).getQualifiedName()
+                    + "." + enumConstant.getSimpleName();
+        } else if (v instanceof TypeMirror type) {
+            return env().getTypeUtils().erasure(type) + ".class";
         }
-        return v.toString();
+        return null;
     }
 
     private String escapeJavaString(String s) {
@@ -350,5 +831,19 @@ public class ValidatableGenerator {
                 .replace("\n", "\\n")
                 .replace("\r", "\\r")
                 .replace("\t", "\\t");
+    }
+
+    private void error(String message, Element element) {
+        errors++;
+        env().getMessager().printMessage(Diagnostic.Kind.ERROR, message, element);
+    }
+
+    private void error(String message, Element element, AnnotationMirror annotation) {
+        errors++;
+        env().getMessager().printMessage(Diagnostic.Kind.ERROR, message, element, annotation);
+    }
+
+    private ProcessingEnvironment env() {
+        return context.getProcessingEnv();
     }
 }

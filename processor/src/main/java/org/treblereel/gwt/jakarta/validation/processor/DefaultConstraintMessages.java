@@ -44,6 +44,27 @@ public class DefaultConstraintMessages {
         MESSAGES.put("jakarta.validation.constraints.Digits", "numeric value out of bounds (<{integer} digits>.<{fraction} digits> expected)");
     }
 
+    /** Default message text with {@code {attribute}} placeholders, or null for unknown constraints. */
+    public static String template(String annotationFqn) {
+        return MESSAGES.get(annotationFqn);
+    }
+
+    /**
+     * Default message text for a constraint with the given attribute values: exclusive
+     * {@code @DecimalMin}/{@code @DecimalMax} ({@code inclusive = false}) drop "or equal to".
+     */
+    public static String template(String annotationFqn, Map<String, String> params) {
+        if ("false".equals(params.get("inclusive"))) {
+            if (annotationFqn.equals("jakarta.validation.constraints.DecimalMin")) {
+                return "must be greater than {value}";
+            }
+            if (annotationFqn.equals("jakarta.validation.constraints.DecimalMax")) {
+                return "must be less than {value}";
+            }
+        }
+        return template(annotationFqn);
+    }
+
     public static String resolve(String annotationFqn, Map<String, String> params) {
         String template = MESSAGES.get(annotationFqn);
         if (template == null) {

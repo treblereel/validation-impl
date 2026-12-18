@@ -6,12 +6,17 @@
     <parent>
         <groupId>org.treblereel.gwt.jakarta.validation</groupId>
         <artifactId>validation-impl</artifactId>
-        <version>1.0-SNAPSHOT</version>
+        <version>0.4</version>
     </parent>
 
-    <artifactId>common</artifactId>
+    <artifactId>validation-common</artifactId>
+
+    <name>Jakarta Validation for J2CL/GWT: runtime</name>
+    <description>Runtime types and constraint validators; J2CL and GWT compatible</description>
 
     <dependencies>
+        <!-- not used by this code: jakarta4g-validation-api's jakarta/Validation.gwt.xml inherits
+             elemental2.core.Core without declaring the dependency, so GWT 2 needs it here -->
         <dependency>
             <groupId>com.google.elemental2</groupId>
             <artifactId>elemental2-core</artifactId>

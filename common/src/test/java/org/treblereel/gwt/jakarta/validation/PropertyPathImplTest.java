@@ -45,4 +45,37 @@ class PropertyPathImplTest {
         assertNull(node.getKey());
         assertFalse(iterator.hasNext());
     }
+
+    @Test
+    void containerElementsCarryIndexAndKeyOnTheFollowingNode() {
+        PropertyPathImpl items = PropertyPathImpl.root().property("items");
+        assertEquals("items[0].name", items.atIndex(0).property("name").toString());
+        assertEquals("map[k].name", PropertyPathImpl.root().property("map").atKey("k").property("name").toString());
+        assertEquals("set[].name", PropertyPathImpl.root().property("set").inIterable().property("name").toString());
+
+        Iterator<Path.Node> nodes = items.atIndex(3).property("name").iterator();
+        Path.Node first = nodes.next();
+        Path.Node second = nodes.next();
+        assertFalse(first.isInIterable());
+        assertEquals("name", second.getName());
+        assertTrue(second.isInIterable());
+        assertEquals(Integer.valueOf(3), second.getIndex());
+        assertFalse(nodes.hasNext());
+    }
+
+    @Test
+    void pathsAreImmutable() {
+        PropertyPathImpl base = PropertyPathImpl.root().property("a");
+        base.property("b");
+        assertEquals("a", base.toString());
+        assertEquals("", PropertyPathImpl.root().toString());
+    }
+
+    @Test
+    void dottedStringBecomesSeveralNodes() {
+        Iterator<Path.Node> nodes = new PropertyPathImpl("address.city").iterator();
+        assertEquals("address", nodes.next().getName());
+        assertEquals("city", nodes.next().getName());
+        assertFalse(nodes.hasNext());
+    }
 }

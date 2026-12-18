@@ -6,16 +6,21 @@
     <parent>
         <groupId>org.treblereel.gwt.jakarta.validation</groupId>
         <artifactId>validation-impl</artifactId>
-        <version>1.0-SNAPSHOT</version>
+        <version>0.4</version>
     </parent>
 
-    <artifactId>processor</artifactId>
+    <artifactId>validation-processor</artifactId>
+
+    <name>Jakarta Validation for J2CL/GWT: annotation processor</name>
+    <description>Compile-time generator of validators for @Validatable beans</description>
 
     <dependencies>
         <dependency>
             <groupId>org.treblereel.gwt.jakarta.validation</groupId>
-            <artifactId>common</artifactId>
+            <artifactId>validation-common</artifactId>
             <version>${project.version}</version>
+            <!-- only for compile-testing fixtures: the processor refers to these types by name -->
+            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.freemarker</groupId>
@@ -24,18 +29,40 @@
         </dependency>
         <dependency>
             <groupId>com.google.auto.service</groupId>
-            <artifactId>auto-service</artifactId>
+            <artifactId>auto-service-annotations</artifactId>
             <version>${auto.service.version}</version>
+            <scope>provided</scope>
         </dependency>
         <dependency>
-            <groupId>com.google.auto</groupId>
-            <artifactId>auto-common</artifactId>
-            <version>${auto.common.version}</version>
+            <groupId>com.google.testing.compile</groupId>
+            <artifactId>compile-testing</artifactId>
+            <version>${compile.testing.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 
     <build>
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <!-- JDK 23+ no longer runs processors found on the classpath implicitly:
+                         without an explicit path, @AutoService would not register ValidationProcessor. -->
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>com.google.auto.service</groupId>
+                            <artifactId>auto-service</artifactId>
+                            <version>${auto.service.version}</version>
+                        </path>
+                    </annotationProcessorPaths>
+                </configuration>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-shade-plugin</artifactId>
@@ -48,12 +75,22 @@
                         </goals>
                         <configuration>
                             <minimizeJar>true</minimizeJar>
+                            <!-- generated on every build: keep it out of the source tree -->
+                            <dependencyReducedPomLocation>${project.build.directory}/dependency-reduced-pom.xml</dependencyReducedPomLocation>
                             <filters>
                                 <filter>
                                     <artifact>*:*:*:*</artifact>
                                     <excludes>
                                         <exclude>**/*.java</exclude>
                                     </excludes>
+                                </filter>
+                                <!-- Freemarker loads classes such as freemarker.core._Java8Impl reflectively;
+                                     minimizeJar cannot see that and would strip them. -->
+                                <filter>
+                                    <artifact>org.freemarker:freemarker</artifact>
+                                    <includes>
+                                        <include>**</include>
+                                    </includes>
                                 </filter>
                             </filters>
                         </configuration>

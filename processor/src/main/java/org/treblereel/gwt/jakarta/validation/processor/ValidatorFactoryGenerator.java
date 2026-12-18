@@ -21,6 +21,9 @@ import freemarker.template.Template;
 
 import javax.annotation.processing.Filer;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
 import javax.tools.Diagnostic;
 import javax.tools.JavaFileObject;
 import java.io.Writer;
@@ -46,9 +49,21 @@ public class ValidatorFactoryGenerator {
                 ? factoryName + "Impl"
                 : packageName + "." + factoryName + "Impl";
 
+        if (factoryElement.getNestingKind() != javax.lang.model.element.NestingKind.TOP_LEVEL) {
+            context.getProcessingEnv().getMessager().printMessage(Diagnostic.Kind.ERROR,
+                    "Nested @ValidatorFactory interfaces are not supported yet; move '"
+                            + factoryName + "' to a top-level interface", factoryElement);
+            return;
+        }
+
         try {
+            // instanceof checks are tried in order: a subclass must come before its superclass,
+            // otherwise it would be validated by the superclass validator only.
+            List<TypeElement> ordered = new ArrayList<>(validatableBeans);
+            ordered.sort(Comparator.comparingInt(ValidatorFactoryGenerator::depth).reversed());
+
             List<Map<String, String>> beans = new ArrayList<>();
-            for (TypeElement bean : validatableBeans) {
+            for (TypeElement bean : ordered) {
                 Map<String, String> beanModel = new HashMap<>();
                 beanModel.put("qualifiedName", bean.getQualifiedName().toString());
                 beanModel.put("validatorQualifiedName",
@@ -73,5 +88,16 @@ public class ValidatorFactoryGenerator {
                     Diagnostic.Kind.ERROR,
                     "Failed to generate validator factory: " + e.getMessage(), factoryElement);
         }
+    }
+
+    /** Number of superclasses above the type. */
+    private static int depth(TypeElement type) {
+        int depth = 0;
+        TypeMirror superType = type.getSuperclass();
+        while (superType.getKind() == TypeKind.DECLARED) {
+            depth++;
+            superType = ((TypeElement) ((DeclaredType) superType).asElement()).getSuperclass();
+        }
+        return depth;
     }
 }

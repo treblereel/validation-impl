@@ -4,61 +4,95 @@ package ${packageName};
 
 </#if>
 
-import java.util.HashSet;
-import java.util.Set;
-import jakarta.validation.ConstraintViolation;
 import org.treblereel.gwt.jakarta.validation.AbstractValidator;
-import org.treblereel.gwt.jakarta.validation.ConstraintViolationImpl;
+import org.treblereel.gwt.jakarta.validation.PropertyPathImpl;
+import org.treblereel.gwt.jakarta.validation.ValidationContext;
 
 public class ${beanName}Validator extends AbstractValidator<${beanName}> {
 
     public static final ${beanName}Validator INSTANCE = new ${beanName}Validator();
 
     @Override
-    protected Set<ConstraintViolation<${beanName}>> doValidate(${beanName} bean, Set<Class<?>> _groups) {
-        Set<ConstraintViolation<${beanName}>> violations = new HashSet<>();
+    protected void doValidate(${beanName} bean, ValidationContext<?> _ctx, PropertyPathImpl _path) {
 <#list properties as property>
-        validate_${property.name}(bean, violations, _groups);
+        ${property.methodName}(bean, _ctx, _path);
 </#list>
-        return violations;
     }
 <#list properties as property>
 
-    private void validate_${property.name}(${beanName} bean, Set<ConstraintViolation<${beanName}>> violations, Set<Class<?>> _groups) {
+    private void ${property.methodName}(${beanName} bean, ValidationContext<?> _ctx, PropertyPathImpl _path) {
 <#list property.constraints as constraint>
-<#if constraint.defaultGroupOnly>
-        if (_groups.contains(jakarta.validation.groups.Default.class)) {
-<#else>
-        if (<#list constraint.groups as g>_groups.contains(${g}.class)<#if g_has_next> || </#if></#list>) {
-</#if>
-            ${constraint.validatorPackage}.${constraint.validatorClassName} validator = new ${constraint.validatorPackage}.${constraint.validatorClassName}();
+        if (<#list constraint.groups as g>_ctx.isActive(${g}.class)<#sep> || </#sep></#list>) {
+            ${constraint.validatorQualifiedName} validator = new ${constraint.validatorQualifiedName}();
 <#if constraint.hasInitialize>
             validator.initialize(${constraint.initArgsString});
 </#if>
-            if (!validator.isValid(bean.${property.getterName}())) {
-                violations.add(ConstraintViolationImpl.of(
-                        "${constraint.message}",
-                        "${constraint.messageTemplate}",
-                        "${property.name}",
-                        bean.${property.getterName}(),
-                        bean));
+<#if constraint.usesContext>
+            org.treblereel.gwt.jakarta.validation.ConstraintValidatorContextImpl _cvContext =
+                    new org.treblereel.gwt.jakarta.validation.ConstraintValidatorContextImpl(
+                            "${constraint.messageTemplate}", "${constraint.message}"<#list constraint.contextParameters as p>, "${p}"</#list>);
+            if (!validator.isValid(bean.${property.getterName}(), _cvContext)) {
+                java.util.List<String> _templates = _cvContext.getMessageTemplates();
+                java.util.List<String> _messages = _cvContext.getMessages();
+                for (int _i = 0; _i < _templates.size(); _i++) {
+                    _ctx.addViolation(_messages.get(_i), _templates.get(_i),
+                            _path.property("${property.name}"), bean.${property.getterName}(), bean);
+                }
             }
+<#else>
+            if (!validator.isValid(bean.${property.getterName}())) {
+                _ctx.addViolation("${constraint.message}", "${constraint.messageTemplate}",
+                        _path.property("${property.name}"), bean.${property.getterName}(), bean);
+            }
+</#if>
         }
 </#list>
 <#if property.cascaded>
-        {
-            ${property.returnType} _nested = bean.${property.getterName}();
-            if (_nested != null) {
-                for (ConstraintViolation<?> _v : ${property.cascadedValidatorFqn}.INSTANCE.validate(_nested, _groups.toArray(new Class<?>[0]))) {
-                    violations.add(ConstraintViolationImpl.of(
-                            _v.getMessage(),
-                            _v.getMessageTemplate(),
-                            "${property.name}." + _v.getPropertyPath().toString(),
-                            _v.getInvalidValue(),
-                            bean));
+<#assign target = property.cascadedValidatorFqn + ".INSTANCE">
+<#assign elementType = property.returnType>
+<#if property.cascadeKind == "BEAN">
+        ${elementType} _nested = bean.${property.getterName}();
+        if (_nested != null) {
+            ${target}.validateInto(_nested, _ctx, _path.property("${property.name}"));
+        }
+<#elseif property.cascadeKind == "LIST" || property.cascadeKind == "ITERABLE">
+        java.lang.Iterable<?> _nested = bean.${property.getterName}();
+        if (_nested != null) {
+            PropertyPathImpl _container = _path.property("${property.name}");
+            int _i = 0;
+            for (Object _element : _nested) {
+                if (_element != null) {
+                    ${target}.validateInto((${elementType}) _element, _ctx, <#if property.cascadeKind == "LIST">_container.atIndex(_i)<#else>_container.inIterable()</#if>);
+                }
+                _i++;
+            }
+        }
+<#elseif property.cascadeKind == "ARRAY">
+        Object[] _nested = bean.${property.getterName}();
+        if (_nested != null) {
+            PropertyPathImpl _container = _path.property("${property.name}");
+            for (int _i = 0; _i < _nested.length; _i++) {
+                if (_nested[_i] != null) {
+                    ${target}.validateInto((${elementType}) _nested[_i], _ctx, _container.atIndex(_i));
                 }
             }
         }
+<#elseif property.cascadeKind == "MAP">
+        java.util.Map<?, ?> _nested = bean.${property.getterName}();
+        if (_nested != null) {
+            PropertyPathImpl _container = _path.property("${property.name}");
+            for (java.util.Map.Entry<?, ?> _entry : _nested.entrySet()) {
+                if (_entry.getValue() != null) {
+                    ${target}.validateInto((${elementType}) _entry.getValue(), _ctx, _container.atKey(_entry.getKey()));
+                }
+            }
+        }
+<#elseif property.cascadeKind == "OPTIONAL">
+        java.util.Optional<?> _nested = bean.${property.getterName}();
+        if (_nested != null && _nested.isPresent()) {
+            ${target}.validateInto((${elementType}) _nested.get(), _ctx, _path.property("${property.name}"));
+        }
+</#if>
 </#if>
     }
 </#list>

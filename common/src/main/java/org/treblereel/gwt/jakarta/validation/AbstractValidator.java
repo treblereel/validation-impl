@@ -16,7 +16,6 @@
 
 package org.treblereel.gwt.jakarta.validation;
 
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -26,20 +25,59 @@ import jakarta.validation.executable.ExecutableValidator;
 import jakarta.validation.groups.Default;
 import jakarta.validation.metadata.BeanDescriptor;
 
+/**
+ * Base class of generated validators.
+ *
+ * <p>Only {@link #validate} is supported; the other {@link Validator} methods throw
+ * {@link UnsupportedOperationException}.
+ */
 public abstract class AbstractValidator<T> implements Validator {
 
-    protected abstract Set<ConstraintViolation<T>> doValidate(T bean, Set<Class<?>> activeGroups);
+    /**
+     * Validates the bean's own constraints and cascades into {@code @Valid} properties.
+     *
+     * @param path path of the bean from the root; empty for the root bean
+     */
+    protected abstract void doValidate(T bean, ValidationContext<?> context, PropertyPathImpl path);
 
     @Override
     @SuppressWarnings("unchecked")
     public <B> Set<ConstraintViolation<B>> validate(B object, Class<?>... groups) {
-        Set<Class<?>> activeGroups;
-        if (groups.length == 0) {
-            activeGroups = Set.of(Default.class);
-        } else {
-            activeGroups = new HashSet<>(Arrays.asList(groups));
+        if (object == null) {
+            throw new IllegalArgumentException("The object to validate must not be null");
         }
-        return (Set) doValidate((T) object, activeGroups);
+        if (groups == null) {
+            throw new IllegalArgumentException("The groups must not be null");
+        }
+        Set<Class<?>> activeGroups = new HashSet<>();
+        for (Class<?> group : groups) {
+            if (group == null) {
+                throw new IllegalArgumentException("The groups must not contain null");
+            }
+            activeGroups.add(group);
+        }
+        if (activeGroups.isEmpty()) {
+            activeGroups.add(Default.class);
+        }
+        ValidationContext<B> context = new ValidationContext<>(object, activeGroups);
+        validateInto((T) object, context, PropertyPathImpl.root());
+        return context.getViolations();
+    }
+
+    /**
+     * Validates a bean that is part of a larger graph, adding violations to {@code context}.
+     * Called by generated code for {@code @Valid} properties. A bean that is already being
+     * validated higher up the current path is skipped, so cyclic graphs terminate.
+     */
+    public final void validateInto(T bean, ValidationContext<?> context, PropertyPathImpl path) {
+        if (!context.enter(bean)) {
+            return;
+        }
+        try {
+            doValidate(bean, context, path);
+        } finally {
+            context.leave();
+        }
     }
 
     @Override

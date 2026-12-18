@@ -17,16 +17,21 @@
 package org.treblereel.gwt.jakarta.validation.constraints;
 
 public class MaxValidator {
-    private long max;
+    private DecimalNumber max;
 
-    public void initialize(long max) { this.max = max; }
+    public void initialize(long max) { this.max = DecimalNumber.parse(Long.toString(max)); }
 
     public boolean isValid(Object value) {
         if (value == null) return true;
         if (value instanceof Number) {
-            double val = ((Number) value).doubleValue();
-            return val <= max;
+            DecimalNumber number = DecimalNumber.of((Number) value);
+            if (number == null) return isNegativeInfinity((Number) value);
+            return number.compareTo(max) <= 0;
         }
         return true;
+    }
+
+    private static boolean isNegativeInfinity(Number value) {
+        return value.doubleValue() == Double.NEGATIVE_INFINITY;
     }
 }

@@ -17,28 +17,32 @@
 package org.treblereel.gwt.jakarta.validation.constraints;
 
 public class DecimalMinValidator {
-    private double min;
+    private DecimalNumber bound;
     private boolean inclusive;
 
     public void initialize(String value, boolean inclusive) {
-        this.min = Double.parseDouble(value);
+        this.bound = DecimalNumber.parse(value);
+        if (bound == null) {
+            throw new IllegalArgumentException("Invalid @DecimalMin value: " + value);
+        }
         this.inclusive = inclusive;
     }
 
     public boolean isValid(Object value) {
         if (value == null) return true;
+        DecimalNumber number;
         if (value instanceof Number) {
-            double d = ((Number) value).doubleValue();
-            return inclusive ? d >= min : d > min;
-        }
-        if (value instanceof CharSequence) {
-            try {
-                double d = Double.parseDouble(value.toString());
-                return inclusive ? d >= min : d > min;
-            } catch (NumberFormatException e) {
-                return false; // Invalid numeric string
+            number = DecimalNumber.of((Number) value);
+            if (number == null) {
+                return ((Number) value).doubleValue() == Double.POSITIVE_INFINITY;
             }
+        } else if (value instanceof CharSequence) {
+            number = DecimalNumber.parse((CharSequence) value);
+            if (number == null) return false; // not a number
+        } else {
+            return true;
         }
-        return true;
+        int c = number.compareTo(bound);
+        return inclusive ? c >= 0 : c > 0;
     }
 }

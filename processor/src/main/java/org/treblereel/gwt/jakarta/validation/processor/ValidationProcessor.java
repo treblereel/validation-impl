@@ -29,12 +29,17 @@ import java.util.*;
         "org.treblereel.gwt.jakarta.validation.Validatable",
         "org.treblereel.gwt.jakarta.validation.ValidatorFactory"
 })
-@SupportedSourceVersion(SourceVersion.RELEASE_21)
 public class ValidationProcessor extends AbstractProcessor {
 
     private AptContext context;
     private ValidatableGenerator validatableGenerator;
     private ValidatorFactoryGenerator factoryGenerator;
+
+    /** Generated code uses only Java 8 constructs, so any source level the compiler accepts is fine. */
+    @Override
+    public SourceVersion getSupportedSourceVersion() {
+        return SourceVersion.latestSupported();
+    }
 
     @Override
     public synchronized void init(ProcessingEnvironment processingEnv) {
@@ -49,6 +54,7 @@ public class ValidationProcessor extends AbstractProcessor {
         if (roundEnv.processingOver()) return false;
 
         context.setRoundEnvironment(roundEnv);
+        collectInterfaces(roundEnv.getRootElements());
 
         Set<TypeElement> validatableBeans = new LinkedHashSet<>();
 
@@ -81,9 +87,15 @@ public class ValidationProcessor extends AbstractProcessor {
             }
         }
 
+        // Beans whose validator could not be generated are left out of the factory, so a
+        // rejected bean produces only its own error rather than a cascade of missing symbols.
+        Set<TypeElement> generated = new LinkedHashSet<>();
         for (TypeElement bean : allBeans) {
-            validatableGenerator.generate(bean);
+            if (validatableGenerator.generate(bean)) {
+                generated.add(bean);
+            }
         }
+        validatableBeans.retainAll(generated);
 
         for (Element element : roundEnv.getElementsAnnotatedWith(
                 processingEnv.getElementUtils().getTypeElement(
@@ -97,5 +109,26 @@ public class ValidationProcessor extends AbstractProcessor {
         }
 
         return false;
+    }
+
+    /**
+     * Records the interfaces of this round, nested ones included: they are the candidate
+     * validation groups whose hierarchy the generated validators expand at compile time.
+     */
+    private void collectInterfaces(Collection<? extends Element> elements) {
+        for (Element element : elements) {
+            if (!(element instanceof TypeElement type)) {
+                continue;
+            }
+            if (type.getKind() == ElementKind.INTERFACE && context.getKnownInterfaces().add(type)) {
+                for (AnnotationMirror annotation : type.getAnnotationMirrors()) {
+                    if (annotation.getAnnotationType().toString().equals(AnnotationSupport.GROUP_SEQUENCE)) {
+                        processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR,
+                                "Group sequences (@GroupSequence) are not supported yet", type, annotation);
+                    }
+                }
+            }
+            collectInterfaces(type.getEnclosedElements());
+        }
     }
 }

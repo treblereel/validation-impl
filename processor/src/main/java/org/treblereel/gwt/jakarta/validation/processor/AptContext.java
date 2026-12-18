@@ -18,11 +18,16 @@ package org.treblereel.gwt.jakarta.validation.processor;
 
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.annotation.processing.RoundEnvironment;
+import javax.lang.model.element.TypeElement;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 public class AptContext {
 
     private final ProcessingEnvironment processingEnv;
     private RoundEnvironment roundEnv;
+    /** Interfaces declared in the sources compiled so far: candidate validation groups. */
+    private final Set<TypeElement> knownInterfaces = new LinkedHashSet<>();
 
     public AptContext(ProcessingEnvironment processingEnv) {
         this.processingEnv = processingEnv;
@@ -35,4 +40,6 @@ public class AptContext {
     public ProcessingEnvironment getProcessingEnv() { return processingEnv; }
 
     public RoundEnvironment getRoundEnv() { return roundEnv; }
+
+    public Set<TypeElement> getKnownInterfaces() { return knownInterfaces; }
 }

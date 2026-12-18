@@ -26,15 +26,32 @@ public class ConstraintInfo {
     private final String messageTemplate;
     private final List<String> initArgs;
     private final List<String> groups;
+    private final boolean usesContext;
+    private final List<String> contextParameters;
 
     public ConstraintInfo(String validatorClassName, String validatorPackage,
                           String message, String messageTemplate, List<String> initArgs) {
-        this(validatorClassName, validatorPackage, message, messageTemplate, initArgs, List.of());
+        this(validatorClassName, validatorPackage, message, messageTemplate, initArgs,
+                List.of(AnnotationSupport.DEFAULT_GROUP));
     }
 
     public ConstraintInfo(String validatorClassName, String validatorPackage,
                           String message, String messageTemplate,
                           List<String> initArgs, List<String> groups) {
+        this(validatorClassName, validatorPackage, message, messageTemplate, initArgs, groups,
+                false, List.of());
+    }
+
+    /**
+     * @param contextParameters escaped attribute names and values, alternating, used to
+     *                          interpolate templates added through the validator context
+     */
+    public ConstraintInfo(String validatorClassName, String validatorPackage,
+                          String message, String messageTemplate,
+                          List<String> initArgs, List<String> groups,
+                          boolean usesContext, List<String> contextParameters) {
+        this.usesContext = usesContext;
+        this.contextParameters = contextParameters;
         this.validatorClassName = validatorClassName;
         this.validatorPackage = validatorPackage;
         this.message = message;
@@ -45,11 +62,16 @@ public class ConstraintInfo {
 
     public String getValidatorClassName() { return validatorClassName; }
     public String getValidatorPackage() { return validatorPackage; }
+    public String getValidatorQualifiedName() {
+        return validatorPackage.isEmpty() ? validatorClassName : validatorPackage + "." + validatorClassName;
+    }
     public String getMessage() { return message; }
     public String getMessageTemplate() { return messageTemplate; }
     public List<String> getInitArgs() { return initArgs; }
     public boolean getHasInitialize() { return !initArgs.isEmpty(); }
     public String getInitArgsString() { return String.join(", ", initArgs); }
+    /** Fully qualified group names; never empty ({@code Default} when none were declared). */
     public List<String> getGroups() { return groups; }
-    public boolean isDefaultGroupOnly() { return groups.isEmpty(); }
+    public boolean isUsesContext() { return usesContext; }
+    public List<String> getContextParameters() { return contextParameters; }
 }

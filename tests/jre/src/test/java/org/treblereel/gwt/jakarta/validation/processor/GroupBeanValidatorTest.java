@@ -20,6 +20,8 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.groups.Default;
 import org.junit.jupiter.api.Test;
 import org.treblereel.gwt.jakarta.validation.processor.beans.groups.CreateGroup;
+import org.treblereel.gwt.jakarta.validation.processor.beans.groups.ExplicitDefaultGroupBean;
+import org.treblereel.gwt.jakarta.validation.processor.beans.groups.ExplicitDefaultGroupBeanValidator;
 import org.treblereel.gwt.jakarta.validation.processor.beans.groups.GroupBean;
 import org.treblereel.gwt.jakarta.validation.processor.beans.groups.GroupBeanValidator;
 import org.treblereel.gwt.jakarta.validation.processor.beans.groups.UpdateGroup;
@@ -95,6 +97,14 @@ class GroupBeanValidatorTest {
         Set<ConstraintViolation<GroupBean>> violations =
                 validator.validate(bean, Default.class, CreateGroup.class, UpdateGroup.class);
         assertTrue(violations.isEmpty());
+    }
+
+    @Test
+    void explicitDefaultGroupStillAppliesToPlainValidate() {
+        ExplicitDefaultGroupBean bean = new ExplicitDefaultGroupBean();
+        assertEquals(1, ExplicitDefaultGroupBeanValidator.INSTANCE.validate(bean).size());
+        assertEquals(1, ExplicitDefaultGroupBeanValidator.INSTANCE.validate(bean, CreateGroup.class).size());
+        assertTrue(ExplicitDefaultGroupBeanValidator.INSTANCE.validate(bean, UpdateGroup.class).isEmpty());
     }
 
     @Test

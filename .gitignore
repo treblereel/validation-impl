@@ -39,3 +39,10 @@ build/
 .claude/
 .mcp.json
 .superpowers/
+
+### Maven Shade ###
+dependency-reduced-pom.xml
+
+### Internal notes (kept locally, not published) ###
+docs/
+CLAUDE.md

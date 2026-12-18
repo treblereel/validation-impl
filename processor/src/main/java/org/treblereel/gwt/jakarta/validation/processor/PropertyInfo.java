@@ -26,6 +26,8 @@ public class PropertyInfo {
     private final List<ConstraintInfo> constraints;
     private final boolean cascaded;
     private final String cascadedValidatorFqn;
+    private final String methodName;
+    private final String cascadeKind;
 
     public PropertyInfo(String name, String getterName,
                         String returnType, List<ConstraintInfo> constraints) {
@@ -35,6 +37,29 @@ public class PropertyInfo {
     public PropertyInfo(String name, String getterName,
                         String returnType, List<ConstraintInfo> constraints,
                         boolean cascaded, String cascadedValidatorFqn) {
+        this(name, getterName, returnType, constraints, cascaded, cascadedValidatorFqn,
+                "validate_" + name);
+    }
+
+    public PropertyInfo(String name, String getterName,
+                        String returnType, List<ConstraintInfo> constraints,
+                        boolean cascaded, String cascadedValidatorFqn, String methodName) {
+        this(name, getterName, returnType, constraints, cascaded, cascadedValidatorFqn, methodName,
+                cascaded ? "BEAN" : null);
+    }
+
+    /**
+     * @param returnType   for a cascaded property, the bean type validated (the element type
+     *                     for containers)
+     * @param cascadeKind  how a cascaded property is traversed: BEAN, LIST, ITERABLE, MAP,
+     *                     ARRAY or OPTIONAL; null when not cascaded
+     */
+    public PropertyInfo(String name, String getterName,
+                        String returnType, List<ConstraintInfo> constraints,
+                        boolean cascaded, String cascadedValidatorFqn, String methodName,
+                        String cascadeKind) {
+        this.methodName = methodName;
+        this.cascadeKind = cascadeKind;
         this.name = name;
         this.getterName = getterName;
         this.returnType = returnType;
@@ -49,4 +74,7 @@ public class PropertyInfo {
     public List<ConstraintInfo> getConstraints() { return constraints; }
     public boolean isCascaded() { return cascaded; }
     public String getCascadedValidatorFqn() { return cascadedValidatorFqn; }
+    /** Name of the generated per-property method; unique even when a subclass hides a field. */
+    public String getMethodName() { return methodName; }
+    public String getCascadeKind() { return cascadeKind; }
 }

@@ -27,14 +27,31 @@ public class ConstraintViolationImpl<T> implements ConstraintViolation<T> {
     private final Path propertyPath;
     private final Object invalidValue;
     private final T rootBean;
+    private final Object leafBean;
 
     private ConstraintViolationImpl(String message, String messageTemplate,
-                                     Path propertyPath, Object invalidValue, T rootBean) {
+                                     Path propertyPath, Object invalidValue, T rootBean,
+                                     Object leafBean) {
         this.message = message;
         this.messageTemplate = messageTemplate;
         this.propertyPath = propertyPath;
         this.invalidValue = invalidValue;
         this.rootBean = rootBean;
+        this.leafBean = leafBean;
+    }
+
+    /**
+     * @param leafBean the bean that declares the violated constraint; differs from the root
+     *                 bean for violations found through {@code @Valid}
+     */
+    public static <T> ConstraintViolationImpl<T> of(String message,
+                                                     String messageTemplate,
+                                                     Path propertyPath,
+                                                     Object invalidValue,
+                                                     T rootBean,
+                                                     Object leafBean) {
+        return new ConstraintViolationImpl<>(message, messageTemplate,
+                propertyPath, invalidValue, rootBean, leafBean);
     }
 
     public static <T> ConstraintViolationImpl<T> of(String message,
@@ -43,7 +60,7 @@ public class ConstraintViolationImpl<T> implements ConstraintViolation<T> {
                                                      Object invalidValue,
                                                      T rootBean) {
         return new ConstraintViolationImpl<>(message, messageTemplate,
-                new PropertyPathImpl(propertyPath), invalidValue, rootBean);
+                new PropertyPathImpl(propertyPath), invalidValue, rootBean, rootBean);
     }
 
     @Override
@@ -62,7 +79,7 @@ public class ConstraintViolationImpl<T> implements ConstraintViolation<T> {
     }
 
     @Override
-    public Object getLeafBean() { return rootBean; }
+    public Object getLeafBean() { return leafBean; }
 
     @Override
     public Object[] getExecutableParameters() { return null; }
@@ -78,6 +95,11 @@ public class ConstraintViolationImpl<T> implements ConstraintViolation<T> {
 
     @Override
     public ConstraintDescriptor<?> getConstraintDescriptor() { return null; }
+
+    @Override
+    public String toString() {
+        return "ConstraintViolationImpl{propertyPath=" + propertyPath + ", message='" + message + "'}";
+    }
 
     @Override
     public <U> U unwrap(Class<U> type) {

@@ -24,11 +24,19 @@ public class ConstraintValidatorRegistry {
         public final String validatorSimpleName;
         public final String validatorPackage;
         public final List<String> initParameterNames;
+        /** True when the validator is called as {@code isValid(value, context)}. */
+        public final boolean usesContext;
 
         ConstraintMapping(String validatorSimpleName, String validatorPackage,
                           String... initParams) {
+            this(validatorSimpleName, validatorPackage, false, initParams);
+        }
+
+        ConstraintMapping(String validatorSimpleName, String validatorPackage,
+                          boolean usesContext, String... initParams) {
             this.validatorSimpleName = validatorSimpleName;
             this.validatorPackage = validatorPackage;
+            this.usesContext = usesContext;
             this.initParameterNames = initParams.length > 0
                     ? List.of(initParams)
                     : Collections.emptyList();
