@@ -1,0 +1,238 @@
+/*
+ * Copyright © 2026 Treblereel
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.treblereel.gwt.jakarta.validation.processor;
+
+import com.google.testing.compile.Compilation;
+import com.google.testing.compile.JavaFileObjects;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import javax.tools.JavaCompiler;
+import javax.tools.JavaFileObject;
+import javax.tools.ToolProvider;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import static com.google.testing.compile.CompilationSubject.assertThat;
+import static com.google.testing.compile.Compiler.javac;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Validators of method parameters and return values, written by {@link ExecutableValidation} for
+ * an integration (here {@link ExecutableValidationTestProcessor}); the bean validators they cascade
+ * into come from {@link ValidationProcessor}, as in an application.
+ */
+class ExecutableValidationTest {
+
+    private static final String IMPORTS = "package t;\n"
+            + "import jakarta.validation.*;\n"
+            + "import jakarta.validation.constraints.*;\n"
+            + "import java.util.*;\n";
+
+    private static final JavaFileObject SVC = JavaFileObjects.forSourceString("t.Svc", "package t;\n"
+            + "import java.lang.annotation.*;\n"
+            + "@Retention(RetentionPolicy.RUNTIME) public @interface Svc {}\n");
+
+    private static final JavaFileObject ORDER = JavaFileObjects.forSourceString("t.Order", IMPORTS
+            + "public class Order {\n"
+            + "  @NotBlank private String name;\n"
+            + "  public String getName() { return name; }\n"
+            + "}\n");
+
+    private static final JavaFileObject RECEIPT = JavaFileObjects.forSourceString("t.Receipt", IMPORTS
+            + "public class Receipt {}\n");
+
+    @TempDir
+    Path tempDir;
+
+    @BeforeEach
+    void clearCalls() {
+        ExecutableValidationTestProcessor.CALLS.clear();
+    }
+
+    private static Compilation compile(JavaFileObject... sources) {
+        return compileWithClasspath(null, sources);
+    }
+
+    private static Compilation compileWithClasspath(Path library, JavaFileObject... sources) {
+        List<JavaFileObject> all = new ArrayList<>(List.of(SVC, ORDER, RECEIPT));
+        all.addAll(List.of(sources));
+        var compiler = javac().withProcessors(new ValidationProcessor(),
+                new ExecutableValidationTestProcessor());
+        if (library != null) {
+            List<File> classpath = new ArrayList<>();
+            classpath.add(library.toFile());
+            for (String entry : System.getProperty("java.class.path").split(File.pathSeparator)) {
+                classpath.add(new File(entry));
+            }
+            compiler = compiler.withClasspath(classpath);
+        }
+        return compiler.compile(all);
+    }
+
+    private static String generated(Compilation compilation, String name) throws IOException {
+        return compilation.generatedSourceFile(name).orElseThrow().getCharContent(true).toString();
+    }
+
+    @Test
+    void generatesParameterAndReturnValueValidator() throws IOException {
+        Compilation compilation = compile(JavaFileObjects.forSourceString("t.OrderService", IMPORTS
+                + "@Svc public class OrderService {\n"
+                + "  @NotNull public Receipt save(@Valid Order order, @NotBlank String comment) { return null; }\n"
+                + "}\n"));
+
+        assertThat(compilation).succeeded();
+        String source = generated(compilation, "t.OrderServiceExecutableValidator");
+        assertTrue(source.contains("save_0Parameters("), source);
+        assertTrue(source.contains("save_0ReturnValue("), source);
+        assertTrue(source.contains("t.OrderValidator.INSTANCE.validateInto("), source);
+        assertEquals(List.of("t.OrderServiceExecutableValidator.save_0Parameters(this, p0, p1);",
+                "t.OrderServiceExecutableValidator.save_0ReturnValue(this, result);"),
+                ExecutableValidationTestProcessor.CALLS);
+    }
+
+    @Test
+    void inheritedInterfaceConstraintsApply() throws IOException {
+        Compilation compilation = compile(
+                JavaFileObjects.forSourceString("t.Api", IMPORTS
+                        + "public interface Api { void save(@Valid Order o); }\n"),
+                JavaFileObjects.forSourceString("t.Impl", IMPORTS
+                        + "@Svc public class Impl implements Api { public void save(Order o) {} }\n"));
+
+        assertThat(compilation).succeeded();
+        String source = generated(compilation, "t.ImplExecutableValidator");
+        assertTrue(source.contains("validateInto("), source);
+        assertEquals("null", ExecutableValidationTestProcessor.CALLS.get(1));
+    }
+
+    @Test
+    void overloadsGetDistinctValidatorMethods() throws IOException {
+        Compilation compilation = compile(JavaFileObjects.forSourceString("t.OrderService", IMPORTS
+                + "@Svc public class OrderService {\n"
+                + "  public void save(@Valid Order order) {}\n"
+                + "  public void save(@Valid Order order, @NotBlank String comment) {}\n"
+                + "}\n"));
+
+        assertThat(compilation).succeeded();
+        String source = generated(compilation, "t.OrderServiceExecutableValidator");
+        assertTrue(source.contains("save_0Parameters("), source);
+        assertTrue(source.contains("save_1Parameters("), source);
+    }
+
+    @Test
+    void overridingMethodMustNotAddParameterConstraints() {
+        Compilation compilation = compile(
+                JavaFileObjects.forSourceString("t.Api", IMPORTS
+                        + "public interface Api { void save(@Valid Order o); }\n"),
+                JavaFileObjects.forSourceString("t.Impl", IMPORTS
+                        + "@Svc public class Impl implements Api { public void save(@NotNull Order o) {} }\n"));
+
+        assertThat(compilation).hadErrorContaining(
+                "Parameter constraints must be declared on the overridden method Api.save, not on Impl.save");
+    }
+
+    @Test
+    void validOnReturnValueTwiceInOneLineIsAnError() {
+        Compilation compilation = compile(
+                JavaFileObjects.forSourceString("t.Api", IMPORTS
+                        + "public interface Api { @Valid Order find(); }\n"),
+                JavaFileObjects.forSourceString("t.Impl", IMPORTS
+                        + "@Svc public class Impl implements Api { @Valid public Order find() { return null; } }\n"));
+
+        assertThat(compilation).hadErrorContaining("@Valid is already declared on the return value of Api.find");
+    }
+
+    @Test
+    void constructorParameterConstraintsAreStillAnError() {
+        Compilation compilation = compile(JavaFileObjects.forSourceString("t.Bean", IMPORTS
+                + "public class Bean {\n"
+                + "  @NotNull private String name;\n"
+                + "  public Bean(@NotNull String name) { this.name = name; }\n"
+                + "  public String getName() { return name; }\n"
+                + "}\n"));
+
+        assertThat(compilation).hadErrorContaining("Constructor parameter constraints are not supported");
+    }
+
+    @Test
+    void validateOnExecutionIsAnError() {
+        Compilation compilation = compile(JavaFileObjects.forSourceString("t.OrderService", IMPORTS
+                + "@Svc public class OrderService {\n"
+                + "  @jakarta.validation.executable.ValidateOnExecution\n"
+                + "  public void save(@Valid Order order) {}\n"
+                + "}\n"));
+
+        assertThat(compilation).hadErrorContaining("@ValidateOnExecution is not supported yet");
+    }
+
+    @Test
+    void cascadedLibraryTypeWithoutValidatorIsAnError() throws IOException {
+        Path library = tempDir.resolve("lib");
+        Path sources = tempDir.resolve("lib-src/lib");
+        Files.createDirectories(library);
+        Files.createDirectories(sources);
+        Path order = sources.resolve("LibOrder.java");
+        Files.writeString(order, "package lib;\n"
+                + "public class LibOrder {\n"
+                + "  @jakarta.validation.constraints.NotBlank private String name;\n"
+                + "  public String getName() { return name; }\n"
+                + "}\n");
+        JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
+        int exit = javac.run(null, null, null, "-proc:none", "-d", library.toString(),
+                "-classpath", System.getProperty("java.class.path"), order.toString());
+        assertEquals(0, exit);
+
+        Compilation compilation = compileWithClasspath(library,
+                JavaFileObjects.forSourceString("t.OrderService", IMPORTS
+                        + "@Svc public class OrderService { public void save(@Valid lib.LibOrder order) {} }\n"));
+
+        assertThat(compilation).hadErrorContaining(
+                "@Valid type lib.LibOrder has no validator; compile it with validation-processor");
+    }
+
+    @Test
+    void validOnUnconstrainedTypeIsIgnored() throws IOException {
+        Compilation compilation = compile(JavaFileObjects.forSourceString("t.OrderService", IMPORTS
+                + "@Svc public class OrderService {\n"
+                + "  public void save(@Valid Receipt receipt, @NotBlank String comment) {}\n"
+                + "}\n"));
+
+        assertThat(compilation).succeeded();
+        String source = generated(compilation, "t.OrderServiceExecutableValidator");
+        assertFalse(source.contains("validateInto("), source);
+    }
+
+    @Test
+    void plainBeanWithMethodParameterConstraintsNoLongerFails() {
+        Compilation compilation = javac().withProcessors(new ValidationProcessor()).compile(ORDER,
+                JavaFileObjects.forSourceString("t.Form", IMPORTS
+                        + "public class Form {\n"
+                        + "  @NotBlank private String name;\n"
+                        + "  public String getName() { return name; }\n"
+                        + "  public void rename(@NotBlank String name) { this.name = name; }\n"
+                        + "}\n"));
+
+        assertThat(compilation).succeeded();
+    }
+}
