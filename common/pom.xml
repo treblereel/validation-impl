@@ -6,10 +6,15 @@
     <parent>
         <groupId>org.treblereel.gwt.jakarta.validation</groupId>
         <artifactId>validation-impl</artifactId>
-        <version>0.4</version>
+        <version>0.5-SNAPSHOT</version>
     </parent>
 
     <artifactId>validation-common</artifactId>
+
+    <properties>
+        <!-- GWT 2.13 reads Java 17 at most, and Java 17 applications compile against these classes -->
+        <maven.compiler.release>17</maven.compiler.release>
+    </properties>
 
     <name>Jakarta Validation for J2CL/GWT: runtime</name>
     <description>Runtime types and constraint validators; J2CL and GWT compatible</description>
