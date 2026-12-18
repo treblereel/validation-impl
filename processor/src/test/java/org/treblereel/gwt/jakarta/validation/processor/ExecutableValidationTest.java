@@ -235,4 +235,76 @@ class ExecutableValidationTest {
 
         assertThat(compilation).succeeded();
     }
+
+    @Test
+    void constructorParameterConstraintsOfAServiceAreAnError() {
+        Compilation compilation = compile(JavaFileObjects.forSourceString("t.OrderService", IMPORTS
+                + "@Svc public class OrderService {\n"
+                + "  public OrderService(@NotNull String name) {}\n"
+                + "  public void run() {}\n"
+                + "}\n"));
+
+        assertThat(compilation).hadErrorContaining("Constructor parameter constraints are not supported");
+    }
+
+    @Test
+    void getterConstraintsOfAServiceAreAnError() {
+        Compilation compilation = compile(JavaFileObjects.forSourceString("t.OrderService", IMPORTS
+                + "@Svc public class OrderService {\n"
+                + "  @NotNull public String getLast() { return null; }\n"
+                + "}\n"));
+
+        assertThat(compilation).hadErrorContaining("annotate the field instead");
+    }
+
+    @Test
+    void constraintOnVoidMethodIsAnError() {
+        Compilation compilation = compile(JavaFileObjects.forSourceString("t.OrderService", IMPORTS
+                + "@Svc public class OrderService {\n"
+                + "  @NotNull public void run() {}\n"
+                + "}\n"));
+
+        assertThat(compilation).hadErrorContaining("@NotNull on void method run has no return value to validate");
+    }
+
+    @Test
+    void crossParameterConstraintIsAnError() {
+        Compilation compilation = compile(
+                JavaFileObjects.forSourceString("t.Consistent", IMPORTS
+                        + "import java.lang.annotation.*;\n"
+                        + "@Constraint(validatedBy = ConsistentValidator.class)\n"
+                        + "@Target(ElementType.METHOD) @Retention(RetentionPolicy.RUNTIME)\n"
+                        + "public @interface Consistent {\n"
+                        + "  String message() default \"inconsistent\";\n"
+                        + "  Class<?>[] groups() default {};\n"
+                        + "  Class<? extends Payload>[] payload() default {};\n"
+                        + "}\n"),
+                JavaFileObjects.forSourceString("t.ConsistentValidator", IMPORTS
+                        + "import jakarta.validation.constraintvalidation.*;\n"
+                        + "@SupportedValidationTarget(ValidationTarget.PARAMETERS)\n"
+                        + "public class ConsistentValidator implements ConstraintValidator<Consistent, Object[]> {\n"
+                        + "  public boolean isValid(Object[] value, ConstraintValidatorContext context) { return true; }\n"
+                        + "}\n"),
+                JavaFileObjects.forSourceString("t.OrderService", IMPORTS
+                        + "@Svc public class OrderService {\n"
+                        + "  @Consistent public String save(String a, String b) { return a; }\n"
+                        + "}\n"));
+
+        assertThat(compilation).hadErrorContaining("Cross-parameter constraints are not supported");
+    }
+
+    @Test
+    void interfaceConstraintsOfAMethodInheritedFromASuperclassApply() throws IOException {
+        Compilation compilation = compile(
+                JavaFileObjects.forSourceString("t.Base", IMPORTS
+                        + "public class Base { public void save(Order o) {} }\n"),
+                JavaFileObjects.forSourceString("t.Repo", IMPORTS
+                        + "public interface Repo { void save(@Valid Order o); }\n"),
+                JavaFileObjects.forSourceString("t.OrderRepo", IMPORTS
+                        + "@Svc public class OrderRepo extends Base implements Repo {}\n"));
+
+        assertThat(compilation).succeeded();
+        String source = generated(compilation, "t.OrderRepoExecutableValidator");
+        assertTrue(source.contains("t.OrderValidator.INSTANCE.validateInto("), source);
+    }
 }

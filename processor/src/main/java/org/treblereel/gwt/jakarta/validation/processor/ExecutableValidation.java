@@ -21,6 +21,7 @@ import freemarker.template.Template;
 
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.AnnotationValue;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
@@ -59,6 +60,9 @@ import java.util.Set;
  */
 public final class ExecutableValidation {
 
+    private static final String SUPPORTED_VALIDATION_TARGET =
+            "jakarta.validation.constraintvalidation.SupportedValidationTarget";
+
     private final ProcessingEnvironment env;
     private final AnnotationSupport annotations;
     private final BeanValidatorGenerator generator;
@@ -66,6 +70,7 @@ public final class ExecutableValidation {
     private final Configuration freemarker;
     private final Map<TypeElement, List<MethodInfo>> methods = new LinkedHashMap<>();
     private final Set<String> written = new HashSet<>();
+    private final Set<TypeElement> checked = new HashSet<>();
 
     public ExecutableValidation(ProcessingEnvironment env) {
         this.env = env;
@@ -81,9 +86,13 @@ public final class ExecutableValidation {
     /**
      * Whether calls of {@code method}, a method of {@code bean}, are validated: it is an instance
      * method but not a getter, and it, one of its parameters, or the same method in a supertype
-     * declares a constraint or {@code @Valid}.
+     * declares a constraint or {@code @Valid}. The first question about a bean also reports its
+     * constraints this implementation does not validate, such as those on constructor parameters.
      */
     public boolean isValidated(TypeElement bean, ExecutableElement method) {
+        if (checked.add(bean)) {
+            checkConstructors(bean);
+        }
         if (method.getKind() != ElementKind.METHOD || method.getModifiers().contains(Modifier.STATIC)
                 || method.getModifiers().contains(Modifier.PRIVATE) || BeanValidatorGenerator.isGetter(method)) {
             return false;
@@ -108,7 +117,9 @@ public final class ExecutableValidation {
     public Optional<MethodValidatorCalls> validatorFor(TypeElement bean, ExecutableElement method) {
         List<ExecutableElement> declarations = declarations(bean, method);
         generator.begin(bean);
-        boolean valid = checkDeclarations(bean, method, declarations);
+        if (!checkDeclarations(bean, method, declarations)) {
+            return Optional.empty();
+        }
 
         ExecutableType member = (ExecutableType) types().asMemberOf((DeclaredType) bean.asType(), method);
         List<String> parameterClasses = new ArrayList<>();
@@ -121,7 +132,7 @@ public final class ExecutableValidation {
         ValueInfo returnValue = member.getReturnType().getKind() == TypeKind.VOID
                 ? null : returnValue(declarations, method.getSimpleName().toString(), member.getReturnType());
 
-        if (!valid || generator.errorCount() > 0 || parameters.contains(null)
+        if (generator.errorCount() > 0 || parameters.contains(null)
                 || (returnValue == null && member.getReturnType().getKind() != TypeKind.VOID)) {
             return Optional.empty();
         }
@@ -175,7 +186,7 @@ public final class ExecutableValidation {
         for (TypeElement type : supertypes(bean)) {
             for (ExecutableElement candidate : ElementFilter.methodsIn(type.getEnclosedElements())) {
                 if (!candidate.equals(method) && candidate.getSimpleName().equals(method.getSimpleName())
-                        && elements.overrides(method, candidate, (TypeElement) method.getEnclosingElement())) {
+                        && elements.overrides(method, candidate, bean)) {
                     result.add(candidate);
                 }
             }
@@ -217,11 +228,29 @@ public final class ExecutableValidation {
             }
         }
         for (ExecutableElement declaration : declarations) {
-            ExecutableElement overridden = overridden(declaration, declarations);
+            ExecutableElement overridden = overridden(bean, declaration, declarations);
             if (overridden != null && declaration.getParameters().stream().anyMatch(annotations::hasConstraintOrValid)) {
                 error("Parameter constraints must be declared on the overridden method " + name(overridden)
                         + ", not on " + name(declaration), where(bean, declaration));
                 valid = false;
+            }
+        }
+        for (ExecutableElement declaration : declarations) {
+            for (AnnotationMirror annotation : declaration.getAnnotationMirrors()) {
+                if (!annotations.isConstraint(annotation)) {
+                    continue;
+                }
+                if (isCrossParameter(annotation)) {
+                    error("Cross-parameter constraints are not supported (@"
+                            + AnnotationSupport.simpleNameOf(annotation) + " on " + name(declaration) + ")",
+                            where(bean, declaration));
+                    valid = false;
+                } else if (declaration.getReturnType().getKind() == TypeKind.VOID) {
+                    error("@" + AnnotationSupport.simpleNameOf(annotation) + " on void method "
+                            + declaration.getSimpleName() + " has no return value to validate",
+                            where(bean, declaration));
+                    valid = false;
+                }
             }
         }
         List<ExecutableElement> cascading = declarations.stream().filter(generator::hasValid).toList();
@@ -233,15 +262,62 @@ public final class ExecutableValidation {
         return valid;
     }
 
-    /** A declaration among {@code declarations} that {@code declaration} overrides, or null. */
-    private ExecutableElement overridden(ExecutableElement declaration, List<ExecutableElement> declarations) {
-        TypeElement owner = (TypeElement) declaration.getEnclosingElement();
+    /**
+     * A declaration among {@code declarations} that {@code declaration} overrides in the bean, or
+     * null. The bean is the type in which the override holds: an implementation inherited from a
+     * superclass implements an interface method only in a subclass that implements it.
+     */
+    private ExecutableElement overridden(TypeElement bean, ExecutableElement declaration,
+                                         List<ExecutableElement> declarations) {
         for (ExecutableElement other : declarations) {
-            if (!other.equals(declaration) && env.getElementUtils().overrides(declaration, other, owner)) {
+            if (!other.equals(declaration) && env.getElementUtils().overrides(declaration, other, bean)) {
                 return other;
             }
         }
         return null;
+    }
+
+    /**
+     * Constructor parameter constraints of a bean that is not validated as a bean (its own
+     * validator reports them otherwise): they would be silently ignored.
+     */
+    private void checkConstructors(TypeElement bean) {
+        if (annotations.isBean(bean)) {
+            return;
+        }
+        for (ExecutableElement constructor : ElementFilter.constructorsIn(bean.getEnclosedElements())) {
+            for (VariableElement parameter : constructor.getParameters()) {
+                if (annotations.hasConstraintOrValid(parameter)) {
+                    error("Constructor parameter constraints are not supported", parameter);
+                }
+            }
+        }
+    }
+
+    /**
+     * A constraint on the parameters as a whole: its validator declares
+     * {@code @SupportedValidationTarget(PARAMETERS)}, or {@code validationAppliesTo} says so.
+     */
+    private boolean isCrossParameter(AnnotationMirror annotation) {
+        AnnotationValue appliesTo = annotations.explicitValues(annotation).get("validationAppliesTo");
+        if (appliesTo != null && appliesTo.getValue() instanceof VariableElement target) {
+            return target.getSimpleName().contentEquals("PARAMETERS");
+        }
+        AnnotationMirror constraint = annotations.constraintMetaAnnotation(annotation);
+        AnnotationValue validatedBy = constraint == null ? null : annotations.value(constraint, "validatedBy");
+        if (validatedBy == null || !(validatedBy.getValue() instanceof List<?> validators)) {
+            return false;
+        }
+        for (Object validator : validators) {
+            Element type = types().asElement((TypeMirror) ((AnnotationValue) validator).getValue());
+            for (AnnotationMirror meta : type == null ? List.<AnnotationMirror>of() : type.getAnnotationMirrors()) {
+                if (AnnotationSupport.nameOf(meta).equals(SUPPORTED_VALIDATION_TARGET)
+                        && String.valueOf(annotations.value(meta, "value")).contains("PARAMETERS")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     // ---------------------------------------------------------------- values
