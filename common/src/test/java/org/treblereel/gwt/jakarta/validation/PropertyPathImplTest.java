@@ -20,7 +20,9 @@ import jakarta.validation.ElementKind;
 import jakarta.validation.Path;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -77,5 +79,36 @@ class PropertyPathImplTest {
         assertEquals("address", nodes.next().getName());
         assertEquals("city", nodes.next().getName());
         assertFalse(nodes.hasNext());
+    }
+
+    @Test
+    void methodParameterPath() {
+        PropertyPathImpl path = PropertyPathImpl.root().method("save", String.class, Integer.class)
+                .parameter("order", 0).property("name");
+        assertEquals("save.order.name", path.toString());
+        List<Path.Node> nodes = new ArrayList<>();
+        path.forEach(nodes::add);
+        assertEquals(ElementKind.METHOD, nodes.get(0).getKind());
+        assertEquals(List.of(String.class, Integer.class),
+                nodes.get(0).as(Path.MethodNode.class).getParameterTypes());
+        assertEquals(ElementKind.PARAMETER, nodes.get(1).getKind());
+        assertEquals(0, nodes.get(1).as(Path.ParameterNode.class).getParameterIndex());
+        assertEquals(ElementKind.PROPERTY, nodes.get(2).getKind());
+    }
+
+    @Test
+    void returnValuePath() {
+        PropertyPathImpl path = PropertyPathImpl.root().method("save").returnValue();
+        assertEquals("save.<return value>", path.toString());
+        List<Path.Node> nodes = new ArrayList<>();
+        path.forEach(nodes::add);
+        assertEquals(ElementKind.RETURN_VALUE, nodes.get(1).getKind());
+    }
+
+    @Test
+    void cascadedParameterElementPath() {
+        PropertyPathImpl path = PropertyPathImpl.root().method("save", java.util.List.class)
+                .parameter("lines", 0).atIndex(1).property("qty");
+        assertEquals("save.lines[1].qty", path.toString());
     }
 }

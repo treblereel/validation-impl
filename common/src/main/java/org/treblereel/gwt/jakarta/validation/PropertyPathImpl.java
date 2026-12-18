@@ -20,13 +20,15 @@ import jakarta.validation.ElementKind;
 import jakarta.validation.Path;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 
 /**
- * Immutable property path made of property nodes, e.g. {@code address.city} or
- * {@code items[0].name}. As in the Jakarta Validation model, the index or key of a container
+ * Immutable path of nodes, e.g. {@code address.city} or {@code items[0].name}; a method
+ * validation starts it with the method and a parameter or the return value, e.g.
+ * {@code save.order.name} or {@code find.<return value>}. As in the Jakarta Validation model, the index or key of a container
  * element belongs to the node that follows it: in {@code items[0].name} the {@code name} node
  * is "in iterable" with index 0.
  */
@@ -42,7 +44,7 @@ public class PropertyPathImpl implements Path {
     public PropertyPathImpl(String propertyPath) {
         List<NodeImpl> parsed = new ArrayList<>();
         for (String name : propertyPath.split("\\.")) {
-            parsed.add(new NodeImpl(name, null));
+            parsed.add(NodeImpl.property(name, null));
         }
         this.nodes = Collections.unmodifiableList(parsed);
         this.pending = null;
@@ -60,8 +62,28 @@ public class PropertyPathImpl implements Path {
 
     /** This path followed by a property node. */
     public PropertyPathImpl property(String name) {
+        return append(NodeImpl.property(name, pending));
+    }
+
+    /** This path followed by the node of a method, e.g. {@code save} in {@code save.order}. */
+    public PropertyPathImpl method(String name, Class<?>... parameterTypes) {
+        return append(new NodeImpl(ElementKind.METHOD, name, null,
+                Collections.unmodifiableList(Arrays.<Class<?>>asList(parameterTypes)), -1));
+    }
+
+    /** This path followed by the node of a method parameter, e.g. {@code order} in {@code save.order}. */
+    public PropertyPathImpl parameter(String name, int index) {
+        return append(new NodeImpl(ElementKind.PARAMETER, name, null, null, index));
+    }
+
+    /** This path followed by the node of a method's return value, {@code <return value>}. */
+    public PropertyPathImpl returnValue() {
+        return append(new NodeImpl(ElementKind.RETURN_VALUE, "<return value>", null, null, -1));
+    }
+
+    private PropertyPathImpl append(NodeImpl node) {
         List<NodeImpl> appended = new ArrayList<>(nodes);
-        appended.add(new NodeImpl(name, pending));
+        appended.add(node);
         return new PropertyPathImpl(Collections.unmodifiableList(appended), null);
     }
 
@@ -127,15 +149,34 @@ public class PropertyPathImpl implements Path {
         }
     }
 
-    private static final class NodeImpl implements Path.PropertyNode {
+    /** A node of any kind this path has: property, method, parameter or return value. */
+    private static final class NodeImpl implements Path.PropertyNode, Path.MethodNode,
+            Path.ParameterNode, Path.ReturnValueNode {
 
+        private final ElementKind kind;
         private final String name;
         private final Position position;
+        private final List<Class<?>> parameterTypes;
+        private final int parameterIndex;
 
-        NodeImpl(String name, Position position) {
+        NodeImpl(ElementKind kind, String name, Position position, List<Class<?>> parameterTypes,
+                 int parameterIndex) {
+            this.kind = kind;
             this.name = name;
             this.position = position;
+            this.parameterTypes = parameterTypes;
+            this.parameterIndex = parameterIndex;
         }
+
+        static NodeImpl property(String name, Position position) {
+            return new NodeImpl(ElementKind.PROPERTY, name, position, null, -1);
+        }
+
+        @Override
+        public List<Class<?>> getParameterTypes() { return parameterTypes; }
+
+        @Override
+        public int getParameterIndex() { return parameterIndex; }
 
         @Override
         public String getName() { return name; }
@@ -150,7 +191,7 @@ public class PropertyPathImpl implements Path {
         public Object getKey() { return position != null ? position.key : null; }
 
         @Override
-        public ElementKind getKind() { return ElementKind.PROPERTY; }
+        public ElementKind getKind() { return kind; }
 
         @Override
         @SuppressWarnings("unchecked")
