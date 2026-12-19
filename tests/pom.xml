@@ -6,7 +6,7 @@
     <parent>
         <groupId>org.treblereel.gwt.jakarta.validation</groupId>
         <artifactId>validation-impl</artifactId>
-        <version>0.4</version>
+        <version>9999-SNAPSHOT</version>
     </parent>
 
     <artifactId>tests</artifactId>
@@ -14,6 +14,7 @@
 
     <properties>
         <!-- test modules are never published -->
+        <maven.install.skip>true</maven.install.skip>
         <maven.deploy.skip>true</maven.deploy.skip>
         <skipPublishing>true</skipPublishing>
         <maven.source.skip>true</maven.source.skip>

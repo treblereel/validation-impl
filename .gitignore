@@ -40,8 +40,9 @@ build/
 .mcp.json
 .superpowers/
 
-### Maven Shade ###
+### Maven Shade / Flatten ###
 dependency-reduced-pom.xml
+.flattened-pom.xml
 
 ### Internal notes (kept locally, not published) ###
 docs/

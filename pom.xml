@@ -6,7 +6,7 @@
 
     <groupId>org.treblereel.gwt.jakarta.validation</groupId>
     <artifactId>validation-impl</artifactId>
-    <version>0.4</version>
+    <version>9999-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <name>Jakarta Validation for J2CL/GWT</name>
@@ -64,6 +64,7 @@
         <maven.javadoc.plugin.version>3.12.0</maven.javadoc.plugin.version>
         <maven.gpg.plugin.version>3.2.8</maven.gpg.plugin.version>
         <maven.central.publishing.plugin>0.11.0</maven.central.publishing.plugin>
+        <maven.flatten.plugin>1.7.3</maven.flatten.plugin>
 
         <maven.j2cl.plugin>0.23.8</maven.j2cl.plugin>
         <j2cl.platform.version>20260527-1</j2cl.platform.version>
@@ -131,7 +132,8 @@
     </build>
 
     <profiles>
-        <!-- mvn -Prelease deploy: sources, javadoc, signatures, upload to Maven Central -->
+        <!-- mvn versions:set -DnewVersion=X, then mvn -Prelease deploy: sources, javadoc,
+             signatures, flattened POMs, upload to Maven Central -->
         <profile>
             <id>release</id>
             <build>
@@ -181,6 +183,31 @@
                         <configuration>
                             <publishingServerId>central</publishingServerId>
                         </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>flatten-maven-plugin</artifactId>
+                        <version>${maven.flatten.plugin}</version>
+                        <configuration>
+                            <flattenMode>oss</flattenMode>
+                            <updatePomFile>true</updatePomFile>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>flatten</id>
+                                <phase>process-resources</phase>
+                                <goals>
+                                    <goal>flatten</goal>
+                                </goals>
+                            </execution>
+                            <execution>
+                                <id>flatten.clean</id>
+                                <phase>clean</phase>
+                                <goals>
+                                    <goal>clean</goal>
+                                </goals>
+                            </execution>
+                        </executions>
                     </plugin>
                 </plugins>
             </build>
