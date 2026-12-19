@@ -90,8 +90,9 @@ class ValidationProcessorTest {
 
     private static String generated(Compilation compilation, String qualifiedName) {
         try {
+            // Templates checked out on Windows may have CRLF line ends.
             return compilation.generatedSourceFile(qualifiedName).orElseThrow()
-                    .getCharContent(true).toString();
+                    .getCharContent(true).toString().replace("\r\n", "\n");
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

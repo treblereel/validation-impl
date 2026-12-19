@@ -18,19 +18,16 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
-            <groupId>org.kie.j2cl.tools</groupId>
+            <groupId>org.treblereel.j2cl</groupId>
             <artifactId>junit-annotations</artifactId>
-            <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>org.kie.j2cl.tools</groupId>
-            <artifactId>gwttestcase-emul</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.kie.j2cl.tools</groupId>
+            <groupId>org.treblereel.j2cl</groupId>
             <artifactId>junit-emul</artifactId>
-            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.treblereel.j2cl</groupId>
+            <artifactId>gwttestcase-emul</artifactId>
         </dependency>
     </dependencies>
 
@@ -50,7 +47,7 @@
                 </configuration>
             </plugin>
             <plugin>
-                <groupId>org.kie.j2cl.tools</groupId>
+                <groupId>org.treblereel.j2cl.plugin</groupId>
                 <artifactId>j2cl-maven-plugin</artifactId>
                 <version>${maven.j2cl.plugin}</version>
                 <configuration>

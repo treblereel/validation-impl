@@ -66,10 +66,10 @@
         <maven.central.publishing.plugin>0.11.0</maven.central.publishing.plugin>
         <maven.flatten.plugin>1.7.3</maven.flatten.plugin>
 
-        <maven.j2cl.plugin>0.23.8</maven.j2cl.plugin>
-        <j2cl.platform.version>20260527-1</j2cl.platform.version>
+        <maven.j2cl.plugin>0.24.4</maven.j2cl.plugin>
+        <j2cl.platform.version>20261107-1</j2cl.platform.version>
 
-        <gwt.version>2.12.2</gwt.version>
+        <gwt.version>2.13.1</gwt.version>
         <maven.gwt.plugin>1.3.0</maven.gwt.plugin>
     </properties>
 

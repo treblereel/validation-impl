@@ -35,6 +35,8 @@ jobs:
     runs-on: ubuntu-latest
 
     strategy:
+      # Every Java version reports its own result instead of being canceled by another one.
+      fail-fast: false
       matrix:
         java: ['21', '25']
         include:
