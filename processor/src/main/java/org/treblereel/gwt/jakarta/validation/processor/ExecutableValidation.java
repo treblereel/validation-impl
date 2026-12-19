@@ -28,6 +28,7 @@ import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
@@ -46,6 +47,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -412,8 +414,19 @@ public final class ExecutableValidation {
         return pkg.isEmpty() ? validatorSimpleName(bean) : pkg + "." + validatorSimpleName(bean);
     }
 
+    /**
+     * The erased type as it is written in a class literal. {@code TypeMirror.toString()} would keep
+     * type-use annotations, e.g. {@code java.lang.@NotBlank String}, which does not compile.
+     */
     private String erased(TypeMirror type) {
-        return types().erasure(type).toString();
+        TypeMirror erased = types().erasure(type);
+        if (erased.getKind() == TypeKind.ARRAY) {
+            return erased(((ArrayType) erased).getComponentType()) + "[]";
+        }
+        if (erased.getKind() == TypeKind.DECLARED) {
+            return ((TypeElement) ((DeclaredType) erased).asElement()).getQualifiedName().toString();
+        }
+        return erased.getKind().isPrimitive() ? erased.getKind().name().toLowerCase(Locale.ROOT) : erased.toString();
     }
 
     private static TypeElement superclass(TypeElement type) {

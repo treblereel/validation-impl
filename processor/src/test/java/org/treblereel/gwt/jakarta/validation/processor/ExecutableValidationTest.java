@@ -92,7 +92,9 @@ class ExecutableValidationTest {
     }
 
     private static String generated(Compilation compilation, String name) throws IOException {
-        return compilation.generatedSourceFile(name).orElseThrow().getCharContent(true).toString();
+        // Templates checked out on Windows may have CRLF line ends.
+        return compilation.generatedSourceFile(name).orElseThrow().getCharContent(true).toString()
+                .replace("\r\n", "\n");
     }
 
     @Test
@@ -104,12 +106,25 @@ class ExecutableValidationTest {
 
         assertThat(compilation).succeeded();
         String source = generated(compilation, "t.OrderServiceExecutableValidator");
+        assertTrue(source.contains("method(\"save\", t.Order.class, java.lang.String.class)"), source);
         assertTrue(source.contains("save_0Parameters("), source);
         assertTrue(source.contains("save_0ReturnValue("), source);
         assertTrue(source.contains("t.OrderValidator.INSTANCE.validateInto("), source);
         assertEquals(List.of("t.OrderServiceExecutableValidator.save_0Parameters(this, p0, p1);",
                 "t.OrderServiceExecutableValidator.save_0ReturnValue(this, result);"),
                 ExecutableValidationTestProcessor.CALLS);
+    }
+
+    @Test
+    void classLiteralsLeaveOutTypeUseAnnotations() throws IOException {
+        Compilation compilation = compile(JavaFileObjects.forSourceString("t.Counter", IMPORTS
+                + "@Svc public class Counter {\n"
+                + "  public void add(@Min(1) int count, @NotEmpty List<String> names, @NotNull Order[] orders) {}\n"
+                + "}\n"));
+
+        assertThat(compilation).succeeded();
+        String source = generated(compilation, "t.CounterExecutableValidator");
+        assertTrue(source.contains("method(\"add\", int.class, java.util.List.class, t.Order[].class)"), source);
     }
 
     @Test
