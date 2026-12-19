@@ -1,0 +1,66 @@
+# Builds and tests the project with Maven on every push and pull request.
+
+name: Java CI with Maven
+
+on: [push, pull_request]
+
+jobs:
+  os-test:
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'maven'
+      - name: Build and test
+        run: |
+          mvn -B package --file pom.xml -pl '!tests/gwt2,!tests/j2cl'
+      - name: Upload test results for review
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ matrix.os }}
+          path: |
+            **/target/surefire-reports/
+          retention-days: 5
+  java-version-test:
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        java: ['21', '25']
+        include:
+          - java: '21'
+            modules: ''
+          - java: '25'
+            modules: "-pl '!tests/gwt2'"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Java ${{ matrix.java }}
+        uses: actions/setup-java@v5
+        with:
+          java-version: ${{ matrix.java }}
+          distribution: 'temurin'
+          cache: 'maven'
+      - name: Setup Chrome
+        uses: browser-actions/setup-chrome@v2.2.0
+      - name: Build and test
+        run: |
+          mvn -B package --file pom.xml ${{ matrix.modules }}
+      - name: Upload test results for review
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-jvm${{ matrix.java }}
+          path: |
+            **/target/surefire-reports/
+          retention-days: 5
