@@ -883,7 +883,10 @@ public class BeanValidatorGenerator {
 
     /** The constraints declared on a parameter or a method (its return value). */
     List<ConstraintInfo> constraintsOf(Subject subject) {
-        checkContainerElements(subject, subject.type(), true);
+        // The declared type: the type of the member in the bean may have lost its annotations.
+        TypeMirror declared = subject.element() instanceof ExecutableElement method
+                ? method.getReturnType() : subject.element().asType();
+        checkContainerElements(subject, declared, true);
         return extractConstraints(subject);
     }
 

@@ -100,11 +100,12 @@ public final class ExecutableValidation {
             return false;
         }
         for (ExecutableElement declaration : declarations(bean, method)) {
-            if (annotations.hasConstraintOrValid(declaration)) {
+            if (annotations.hasConstraintOrValid(declaration)
+                    || annotations.hasConstraintInType(declaration.getReturnType())) {
                 return true;
             }
             for (VariableElement parameter : declaration.getParameters()) {
-                if (annotations.hasConstraintOrValid(parameter)) {
+                if (annotations.hasConstraintOrValid(parameter) || annotations.hasConstraintInType(parameter.asType())) {
                     return true;
                 }
             }
@@ -126,10 +127,21 @@ public final class ExecutableValidation {
         ExecutableType member = (ExecutableType) types().asMemberOf((DeclaredType) bean.asType(), method);
         List<String> parameterClasses = new ArrayList<>();
         List<ValueInfo> parameters = new ArrayList<>();
+        String pkg = AnnotationSupport.packageOf(bean);
         for (int i = 0; i < method.getParameters().size(); i++) {
             TypeMirror type = member.getParameterTypes().get(i);
+            if (!accessible(type, pkg)) {
+                error("Type " + erased(type) + " of parameter '" + method.getParameters().get(i).getSimpleName()
+                        + "' is not accessible from the generated validator in package " + pkg, where(bean, method));
+                return Optional.empty();
+            }
             parameterClasses.add(erased(type));
             parameters.add(parameter(declarations, i, method.getParameters().get(i).getSimpleName().toString(), type));
+        }
+        if (!accessible(member.getReturnType(), pkg)) {
+            error("Type " + erased(member.getReturnType()) + " of the return value of '" + method.getSimpleName()
+                    + "' is not accessible from the generated validator in package " + pkg, where(bean, method));
+            return Optional.empty();
         }
         ValueInfo returnValue = member.getReturnType().getKind() == TypeKind.VOID
                 ? null : returnValue(declarations, method.getSimpleName().toString(), member.getReturnType());
@@ -238,7 +250,7 @@ public final class ExecutableValidation {
             }
         }
         for (ExecutableElement declaration : declarations) {
-            for (AnnotationMirror annotation : declaration.getAnnotationMirrors()) {
+            for (AnnotationMirror annotation : AnnotationSupport.annotationsOf(declaration)) {
                 if (!annotations.isConstraint(annotation)) {
                     continue;
                 }
@@ -427,6 +439,28 @@ public final class ExecutableValidation {
             return ((TypeElement) ((DeclaredType) erased).asElement()).getQualifiedName().toString();
         }
         return erased.getKind().isPrimitive() ? erased.getKind().name().toLowerCase(Locale.ROOT) : erased.toString();
+    }
+
+    /**
+     * Whether the generated validator, in package {@code pkg}, can name the erased type: neither
+     * the type nor a type enclosing it is private, and each is public or in {@code pkg}.
+     */
+    private boolean accessible(TypeMirror type, String pkg) {
+        TypeMirror erased = types().erasure(type);
+        while (erased.getKind() == TypeKind.ARRAY) {
+            erased = ((ArrayType) erased).getComponentType();
+        }
+        if (erased.getKind() != TypeKind.DECLARED) {
+            return true;
+        }
+        for (Element e = ((DeclaredType) erased).asElement(); e instanceof TypeElement t; e = t.getEnclosingElement()) {
+            Set<Modifier> modifiers = t.getModifiers();
+            if (modifiers.contains(Modifier.PRIVATE)
+                    || (!modifiers.contains(Modifier.PUBLIC) && !AnnotationSupport.packageOf(t).equals(pkg))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static TypeElement superclass(TypeElement type) {

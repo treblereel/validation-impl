@@ -116,6 +116,55 @@ class ExecutableValidationTest {
     }
 
     @Test
+    void constraintsWrittenOnTheTypeAreValidated() throws IOException {
+        Compilation compilation = compile(JavaFileObjects.forSourceString("t.Tagger", IMPORTS
+                + "@Svc public class Tagger {\n"
+                + "  public static class In {}\n"
+                + "  public void name(java.lang.@NotBlank String name) {}\n"
+                + "  public void tag(String @NotEmpty [] tags) {}\n"
+                + "  public void in(Tagger.@NotNull In in) {}\n"
+                + "  public java.lang.@NotNull String find() { return null; }\n"
+                + "}\n"));
+
+        assertThat(compilation).succeeded();
+        String source = generated(compilation, "t.TaggerExecutableValidator");
+        assertTrue(source.contains("NotBlankValidator") && source.contains("NotEmptyValidator")
+                && source.contains("find_3ReturnValue("), source);
+        assertEquals(8, ExecutableValidationTestProcessor.CALLS.size(), String.valueOf(ExecutableValidationTestProcessor.CALLS));
+    }
+
+    @Test
+    void containerElementConstraintOnParameterIsRejected() {
+        Compilation compilation = compile(JavaFileObjects.forSourceString("t.Names", IMPORTS
+                + "@Svc public class Names { public void names(List<@NotBlank String> names) {} }\n"));
+
+        assertThat(compilation).hadErrorContaining("Container element constraints such as List<@NotBlank String>"
+                + " are not supported yet (parameter 'names')");
+    }
+
+    @Test
+    void containerElementValidOnReturnValueIsRejected() {
+        Compilation compilation = compile(JavaFileObjects.forSourceString("t.Finder", IMPORTS
+                + "@Svc public class Finder { public Optional<@Valid Order> find() { return Optional.empty(); } }\n"));
+
+        assertThat(compilation).hadErrorContaining("Container element constraints such as List<@NotBlank String>"
+                + " are not supported yet (return value of 'find')");
+    }
+
+    @Test
+    void privateTypeInSignatureIsRejected() {
+        Compilation compilation = compile(JavaFileObjects.forSourceString("t.Vault", IMPORTS
+                + "@Svc public class Vault {\n"
+                + "  private static class Secret {}\n"
+                + "  public void use(@NotNull Secret s) {}\n"
+                + "}\n"));
+
+        assertThat(compilation).hadErrorContaining("Type t.Vault.Secret of parameter 's' is not accessible"
+                + " from the generated validator in package t");
+        assertThat(compilation).hadErrorCount(1);
+    }
+
+    @Test
     void classLiteralsLeaveOutTypeUseAnnotations() throws IOException {
         Compilation compilation = compile(JavaFileObjects.forSourceString("t.Counter", IMPORTS
                 + "@Svc public class Counter {\n"

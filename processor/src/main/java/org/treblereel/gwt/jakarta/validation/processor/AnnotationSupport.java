@@ -188,6 +188,14 @@ final class AnnotationSupport {
         return false;
     }
 
+    /**
+     * True when a constraint or {@code @Valid} is written anywhere in the type, as in
+     * {@code List<@NotBlank String>} or {@code String @NotEmpty []}.
+     */
+    boolean hasConstraintInType(TypeMirror type) {
+        return hasTypeUseConstraint(type, 0);
+    }
+
     private boolean hasTypeUseConstraint(TypeMirror type, int depth) {
         if (type == null || depth > 8) {
             return false;
