@@ -28,10 +28,21 @@ public class ConstraintViolationImpl<T> implements ConstraintViolation<T> {
     private final Object invalidValue;
     private final T rootBean;
     private final Object leafBean;
+    private final Object[] executableParameters;
+    private final Object executableReturnValue;
 
     private ConstraintViolationImpl(String message, String messageTemplate,
                                      Path propertyPath, Object invalidValue, T rootBean,
                                      Object leafBean) {
+        this(message, messageTemplate, propertyPath, invalidValue, rootBean, leafBean, null, null);
+    }
+
+    private ConstraintViolationImpl(String message, String messageTemplate,
+                                     Path propertyPath, Object invalidValue, T rootBean,
+                                     Object leafBean, Object[] executableParameters,
+                                     Object executableReturnValue) {
+        this.executableParameters = executableParameters;
+        this.executableReturnValue = executableReturnValue;
         this.message = message;
         this.messageTemplate = messageTemplate;
         this.propertyPath = propertyPath;
@@ -52,6 +63,24 @@ public class ConstraintViolationImpl<T> implements ConstraintViolation<T> {
                                                      Object leafBean) {
         return new ConstraintViolationImpl<>(message, messageTemplate,
                 propertyPath, invalidValue, rootBean, leafBean);
+    }
+
+    /**
+     * A violation found by a method validation.
+     *
+     * @param executableParameters the arguments of the call, for a violation of a parameter
+     * @param executableReturnValue the returned value, for a violation of the return value
+     */
+    public static <T> ConstraintViolationImpl<T> ofExecutable(String message,
+                                                               String messageTemplate,
+                                                               Path propertyPath,
+                                                               Object invalidValue,
+                                                               T rootBean,
+                                                               Object leafBean,
+                                                               Object[] executableParameters,
+                                                               Object executableReturnValue) {
+        return new ConstraintViolationImpl<>(message, messageTemplate, propertyPath, invalidValue,
+                rootBean, leafBean, executableParameters, executableReturnValue);
     }
 
     public static <T> ConstraintViolationImpl<T> of(String message,
@@ -82,10 +111,10 @@ public class ConstraintViolationImpl<T> implements ConstraintViolation<T> {
     public Object getLeafBean() { return leafBean; }
 
     @Override
-    public Object[] getExecutableParameters() { return null; }
+    public Object[] getExecutableParameters() { return executableParameters; }
 
     @Override
-    public Object getExecutableReturnValue() { return null; }
+    public Object getExecutableReturnValue() { return executableReturnValue; }
 
     @Override
     public Path getPropertyPath() { return propertyPath; }

@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.Set;
 
 import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
+import jakarta.validation.groups.Default;
 
 /**
  * State of one {@code validate(...)} call shared by every validator in the object graph:
@@ -37,10 +39,37 @@ public final class ValidationContext<R> {
     private final Set<ConstraintViolation<R>> violations = new HashSet<>();
     /** Beans on the current navigation path, compared by identity. */
     private final List<Object> path = new ArrayList<>();
+    private final boolean executable;
+    private final Object[] executableParameters;
+    private final Object executableReturnValue;
 
     public ValidationContext(R rootBean, Set<Class<?>> groups) {
+        this(rootBean, groups, false, null, null);
+    }
+
+    private ValidationContext(R rootBean, Set<Class<?>> groups, boolean executable,
+                              Object[] executableParameters, Object executableReturnValue) {
         this.rootBean = rootBean;
         this.groups = groups;
+        this.executable = executable;
+        this.executableParameters = executableParameters;
+        this.executableReturnValue = executableReturnValue;
+    }
+
+    /** The context of the validation of the arguments of a call of a method of {@code bean}. */
+    public static <R> ValidationContext<R> forParameters(R bean, Object[] parameters) {
+        return new ValidationContext<>(bean, defaultGroup(), true, parameters, null);
+    }
+
+    /** The context of the validation of the value a method of {@code bean} returned. */
+    public static <R> ValidationContext<R> forReturnValue(R bean, Object returnValue) {
+        return new ValidationContext<>(bean, defaultGroup(), true, null, returnValue);
+    }
+
+    private static Set<Class<?>> defaultGroup() {
+        Set<Class<?>> groups = new HashSet<>();
+        groups.add(Default.class);
+        return groups;
     }
 
     public boolean isActive(Class<?> group) {
@@ -49,8 +78,18 @@ public final class ValidationContext<R> {
 
     public void addViolation(String message, String messageTemplate, PropertyPathImpl propertyPath,
                              Object invalidValue, Object leafBean) {
-        violations.add(ConstraintViolationImpl.of(message, messageTemplate, propertyPath,
-                invalidValue, rootBean, leafBean));
+        violations.add(executable
+                ? ConstraintViolationImpl.ofExecutable(message, messageTemplate, propertyPath,
+                        invalidValue, rootBean, leafBean, executableParameters, executableReturnValue)
+                : ConstraintViolationImpl.of(message, messageTemplate, propertyPath, invalidValue,
+                        rootBean, leafBean));
+    }
+
+    /** Throws the violations collected so far, if any, as a {@link ConstraintViolationException}. */
+    public void throwIfInvalid() {
+        if (!violations.isEmpty()) {
+            throw new ConstraintViolationException(new HashSet<>(violations));
+        }
     }
 
     public Set<ConstraintViolation<R>> getViolations() {

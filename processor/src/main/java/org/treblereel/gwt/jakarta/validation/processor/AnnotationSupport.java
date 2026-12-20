@@ -46,6 +46,7 @@ final class AnnotationSupport {
     static final String CONSTRAINT = "jakarta.validation.Constraint";
     static final String DEFAULT_GROUP = "jakarta.validation.groups.Default";
     static final String GROUP_SEQUENCE = "jakarta.validation.GroupSequence";
+    static final String VALIDATE_ON_EXECUTION = "jakarta.validation.executable.ValidateOnExecution";
     static final String CONVERT_GROUP = "jakarta.validation.groups.ConvertGroup";
     static final String CONSTRAINT_VALIDATOR = "jakarta.validation.ConstraintValidator";
     static final String CONSTRAINT_VALIDATOR_CONTEXT = "jakarta.validation.ConstraintValidatorContext";
@@ -185,6 +186,14 @@ final class AnnotationSupport {
             }
         }
         return false;
+    }
+
+    /**
+     * True when a constraint or {@code @Valid} is written anywhere in the type, as in
+     * {@code List<@NotBlank String>} or {@code String @NotEmpty []}.
+     */
+    boolean hasConstraintInType(TypeMirror type) {
+        return hasTypeUseConstraint(type, 0);
     }
 
     private boolean hasTypeUseConstraint(TypeMirror type, int depth) {
