@@ -112,6 +112,32 @@ final class AnnotationSupport {
         return result;
     }
 
+    /**
+     * The type as it reads in a message. {@code TypeMirror.toString()} would keep type-use
+     * annotations, e.g. {@code java.lang.@NotBlank String}.
+     */
+    static String display(TypeMirror type) {
+        if (type instanceof ArrayType array) {
+            return display(array.getComponentType()) + "[]";
+        }
+        if (type instanceof DeclaredType declared) {
+            StringBuilder name = new StringBuilder(((TypeElement) declared.asElement()).getQualifiedName());
+            if (!declared.getTypeArguments().isEmpty()) {
+                List<String> arguments = new ArrayList<>();
+                declared.getTypeArguments().forEach(argument -> arguments.add(display(argument)));
+                name.append('<').append(String.join(", ", arguments)).append('>');
+            }
+            return name.toString();
+        }
+        if (type instanceof WildcardType wildcard) {
+            if (wildcard.getExtendsBound() != null) {
+                return "? extends " + display(wildcard.getExtendsBound());
+            }
+            return wildcard.getSuperBound() != null ? "? super " + display(wildcard.getSuperBound()) : "?";
+        }
+        return type.getKind().isPrimitive() ? type.getKind().name().toLowerCase(java.util.Locale.ROOT) : type.toString();
+    }
+
     /** True when the element carries a constraint, a repeated-constraint container or {@code @Valid}. */
     boolean hasConstraintOrValid(Element element) {
         for (AnnotationMirror annotation : annotationsOf(element)) {

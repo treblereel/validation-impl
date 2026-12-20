@@ -326,7 +326,7 @@ public class BeanValidatorGenerator {
             kind = "ARRAY";
             elementType = array.getComponentType();
         } else if (!(type instanceof DeclaredType)) {
-            return rejectCascade(field, report, "type " + type);
+            return rejectCascade(field, report, "type " + AnnotationSupport.display(type));
         } else {
             DeclaredType map = asSupertype(type, "java.util.Map");
             DeclaredType iterable = asSupertype(type, "java.lang.Iterable");
@@ -353,7 +353,7 @@ public class BeanValidatorGenerator {
             return rejectCascade(field, report, "containers without a concrete element type");
         }
         if (!(elementType instanceof DeclaredType declared)) {
-            return rejectCascade(field, report, "elements of type " + elementType);
+            return rejectCascade(field, report, "elements of type " + AnnotationSupport.display(elementType));
         }
         if (!kind.equals("BEAN") && isContainer(elementType)) {
             return rejectCascade(field, report, "nested containers");
@@ -555,6 +555,27 @@ public class BeanValidatorGenerator {
             return null;
         }
 
+        // The generated validator, in the package of the bean, creates it with new Validator().
+        if (!isAccessibleFrom(validatorElement, currentPackage)) {
+            error("Validator " + validatorName + " is not accessible from the generated validator in package "
+                    + currentPackage + ": it must be public", field, annotation);
+            return null;
+        }
+        if (validatorElement.getModifiers().contains(Modifier.ABSTRACT)) {
+            error("Validator " + validatorName + " is abstract and cannot be created", field, annotation);
+            return null;
+        }
+        boolean samePackage = packageOf(validatorElement).equals(currentPackage);
+        boolean constructible = ElementFilter.constructorsIn(validatorElement.getEnclosedElements()).stream()
+                .anyMatch(constructor -> constructor.getParameters().isEmpty()
+                        && (constructor.getModifiers().contains(Modifier.PUBLIC)
+                        || (samePackage && !constructor.getModifiers().contains(Modifier.PRIVATE))));
+        if (!constructible) {
+            error("Validator " + validatorName + " needs an accessible constructor without parameters",
+                    field, annotation);
+            return null;
+        }
+
         List<ExecutableElement> methods = ElementFilter.methodsIn(
                 env().getElementUtils().getAllMembers(validatorElement));
         Boolean usesContext = selectIsValid(field, annotation, validatorName, methods);
@@ -604,7 +625,7 @@ public class BeanValidatorGenerator {
             }
             TypeMirror valueType = types.erasure(parameters.get(0).asType());
             if (!types.isAssignable(fieldType, valueType)) {
-                rejected.add(valueType.toString());
+                rejected.add(AnnotationSupport.display(valueType));
             } else if (!withContext) {
                 return false;
             } else {
@@ -618,7 +639,7 @@ public class BeanValidatorGenerator {
                         ? "Validator " + validatorName + " declares neither isValid(value) nor"
                         + " isValid(value, ConstraintValidatorContext)"
                         : "Validator " + validatorName + " cannot validate field '" + field.getSimpleName()
-                        + "' of type " + fieldType + ": its isValid accepts " + String.join(", ", rejected),
+                        + "' of type " + AnnotationSupport.display(fieldType) + ": its isValid accepts " + String.join(", ", rejected),
                 field, annotation);
         return null;
     }

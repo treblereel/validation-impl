@@ -101,6 +101,17 @@ public class ValidationProcessor extends AbstractProcessor {
             if (!(element instanceof TypeElement type)) {
                 continue;
             }
+            if (type.getKind() != ElementKind.ANNOTATION_TYPE) {
+                // On an annotation type a constraint composes another one; that is reported where it is used.
+                for (AnnotationMirror annotation : type.getAnnotationMirrors()) {
+                    if (annotations.isConstraint(annotation) || annotations.isConstraintContainer(annotation)) {
+                        processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR,
+                                "Class-level constraints are not supported yet (@"
+                                        + AnnotationSupport.simpleNameOf(annotation) + " on " + type.getSimpleName() + ")",
+                                type, annotation);
+                    }
+                }
+            }
             if (AnnotationSupport.isBeanKind(type) && annotations.isBean(type)) {
                 String unreachable = AnnotationSupport.unreachableReason(type);
                 if (unreachable == null) {

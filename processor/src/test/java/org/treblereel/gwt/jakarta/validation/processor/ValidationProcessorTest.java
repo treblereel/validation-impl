@@ -145,6 +145,77 @@ class ValidationProcessorTest {
                 source("Bean", "public class Bean { @C Integer n; public Integer getN() { return n; } }"));
     }
 
+    private static final String CONSTRAINT_BODY = " String message() default \"m\";"
+            + " Class<?>[] groups() default {}; Class<? extends Payload>[] payload() default {}; }";
+
+    private static JavaFileObject constraintC(String target) {
+        return source("C", "@Constraint(validatedBy = CV.class) @Retention(RetentionPolicy.RUNTIME) " + target
+                + " public @interface C {" + CONSTRAINT_BODY);
+    }
+
+    @Test
+    void validatorMismatchNamesTheTypeWithoutItsAnnotations() {
+        assertFails("cannot validate field 'n' of type java.util.List<java.lang.Integer>: its isValid accepts java.lang.String",
+                constraintC("@Target({ElementType.FIELD, ElementType.TYPE_USE})"),
+                source("CV", "public class CV implements ConstraintValidator<C, String> {"
+                        + " public boolean isValid(String s, ConstraintValidatorContext c) { return s != null; } }"),
+                source("Bean", "public class Bean { @C List<Integer> n; public List<Integer> getN() { return n; } }"));
+    }
+
+    @Test
+    void classLevelConstraintIsRejected() {
+        assertFails("Class-level constraints are not supported yet (@C on Account)",
+                constraintC(""),
+                source("CV", "public class CV implements ConstraintValidator<C, Object> {"
+                        + " public boolean isValid(Object o, ConstraintValidatorContext c) { return true; } }"),
+                source("Account", "@C public class Account { String password; String confirmation; }"));
+    }
+
+    @Test
+    void classLevelConstraintOnBeanWithFieldConstraintsIsRejected() {
+        assertFails("Class-level constraints are not supported yet (@C on Account)",
+                constraintC(""),
+                source("CV", "public class CV implements ConstraintValidator<C, Object> {"
+                        + " public boolean isValid(Object o, ConstraintValidatorContext c) { return true; } }"),
+                source("Account", "@C public class Account { @NotNull String s; public String getS() { return s; } }"));
+    }
+
+    @Test
+    void validatorNotAccessibleFromTheBeanIsRejected() {
+        Compilation compilation = compile(
+                JavaFileObjects.forSourceString("v.C", "package v; import jakarta.validation.*; import java.lang.annotation.*;"
+                        + " @Constraint(validatedBy = CV.class) @Retention(RetentionPolicy.RUNTIME)"
+                        + " public @interface C {" + CONSTRAINT_BODY),
+                JavaFileObjects.forSourceString("v.CV", "package v; import jakarta.validation.*;"
+                        + " class CV implements ConstraintValidator<C, Object> {"
+                        + " public boolean isValid(Object o, ConstraintValidatorContext c) { return true; } }"),
+                source("Bean", bean("@v.C String s;")));
+        assertThat(compilation).hadErrorContaining("Validator v.CV is not accessible from the generated validator"
+                + " in package t: it must be public");
+        assertThat(compilation).hadErrorCount(1);
+    }
+
+    @Test
+    void validatorWithoutNoArgConstructorIsRejected() {
+        Compilation compilation = compile(constraintC(""),
+                source("CV", "public class CV implements ConstraintValidator<C, Object> {"
+                        + " public CV(String x) { }"
+                        + " public boolean isValid(Object o, ConstraintValidatorContext c) { return true; } }"),
+                source("Bean", bean("@C String s;")));
+        assertThat(compilation).hadErrorContaining("Validator t.CV needs an accessible constructor without parameters");
+        assertThat(compilation).hadErrorCount(1);
+    }
+
+    @Test
+    void abstractValidatorIsRejected() {
+        Compilation compilation = compile(constraintC(""),
+                source("CV", "public abstract class CV implements ConstraintValidator<C, Object> {"
+                        + " public boolean isValid(Object o, ConstraintValidatorContext c) { return true; } }"),
+                source("Bean", bean("@C String s;")));
+        assertThat(compilation).hadErrorContaining("Validator t.CV is abstract and cannot be created");
+        assertThat(compilation).hadErrorCount(1);
+    }
+
     @Test
     void constraintOnGetterIsRejected() {
         assertFails("Constraints on methods are not supported; annotate the field instead",

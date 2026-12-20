@@ -126,18 +126,31 @@ Unsupported usages fail the build with an error rather than being silently ignor
   `List<@NotNull String>`.
 - `@GroupSequence` and `@ConvertGroup`.
 - Repeated constraints of the same type on one field.
+- Class-level constraints, such as a custom `@PasswordsMatch` on the bean class.
+- Composed constraints (a constraint annotation built from other constraints) and constraints
+  with several validators in `validatedBy`.
 - Localised messages: only English, `${...}` expressions are not evaluated.
-- `initialize(A constraintAnnotation)` in custom validators.
+- `initialize(A constraintAnnotation)` in custom validators, and constraint attributes that are
+  arrays or annotations, such as `@OneOf({"a", "b"})`: they cannot be passed to `initialize(...)`.
 - Group interfaces that extend a declared group only from another compilation unit (library):
   they are not visible to the processor.
+
+A custom validator is created with `new`, from the package of the bean: it must be a non-abstract
+class with a constructor without parameters, both public unless it shares that package. One that comes from a library must be
+compiled with `-parameters`, so that the parameters of its `initialize(...)` keep their names.
+
+These are not reported at build time; they throw `UnsupportedOperationException` when called:
+
+- `validateProperty`, `validateValue` and `getConstraintsForClass` of the generated validator.
+- Custom property paths in a validator: `addPropertyNode(...)` and the other node builders of
+  `ConstraintValidatorContext`. `buildConstraintViolationWithTemplate(...).addConstraintViolation()`
+  works.
 
 ## Build
 
 ```sh
 mvn clean install
 ```
-
-The J2CL tests need JDK 21 to build; the plugin's own compiler does not run on newer JDKs.
 
 ## License
 
