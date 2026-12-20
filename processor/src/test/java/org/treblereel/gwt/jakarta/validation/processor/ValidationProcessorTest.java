@@ -153,6 +153,26 @@ class ValidationProcessorTest {
     }
 
     @Test
+    void constraintsWrittenOnTheTypeAreValidated() {
+        Compilation compilation = compile(source("Bean", "public class Bean {"
+                + " public static class In { }"
+                + " private java.lang.@NotBlank String name; public String getName() { return name; }"
+                + " private String @NotEmpty [] tags; public String[] getTags() { return tags; }"
+                + " private Bean.@NotNull In in; public In getIn() { return in; } }"));
+        assertThat(compilation).succeeded();
+        String validator = generated(compilation, "t.BeanValidator");
+        assertTrue(validator.contains("NotBlankValidator") && validator.contains("NotEmptyValidator")
+                && validator.contains("NotNullValidator"), validator);
+    }
+
+    @Test
+    void constraintWrittenOnGetterReturnTypeIsRejected() {
+        assertFails("Constraints on methods are not supported; annotate the field instead",
+                source("Bean", "public class Bean { String s;"
+                        + " public java.lang.@NotNull String getS() { return s; } }"));
+    }
+
+    @Test
     void repeatedConstraintIsRejected() {
         assertFails("Repeated constraints (@Pattern.List) are not supported yet",
                 source("Bean", "public class Bean {"

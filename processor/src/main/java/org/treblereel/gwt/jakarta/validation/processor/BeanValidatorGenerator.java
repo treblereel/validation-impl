@@ -422,7 +422,7 @@ public class BeanValidatorGenerator {
     private List<ConstraintInfo> extractConstraints(VariableElement field) {
         List<ConstraintInfo> constraints = new ArrayList<>();
 
-        for (AnnotationMirror annotation : field.getAnnotationMirrors()) {
+        for (AnnotationMirror annotation : AnnotationSupport.annotationsOf(field)) {
             if (annotations.isConstraintContainer(annotation)) {
                 error("Repeated constraints (@" + annotationDisplayName(annotation)
                         + ") are not supported yet", field, annotation);
@@ -742,7 +742,7 @@ public class BeanValidatorGenerator {
     }
 
     private boolean hasValidAnnotation(Element element) {
-        for (AnnotationMirror am : element.getAnnotationMirrors()) {
+        for (AnnotationMirror am : AnnotationSupport.annotationsOf(element)) {
             if (annotations.isValid(am)) {
                 return true;
             }
@@ -788,12 +788,12 @@ public class BeanValidatorGenerator {
             java.util.Set<String> onField = new HashSet<>();
             for (VariableElement field : ElementFilter.fieldsIn(record.getEnclosedElements())) {
                 if (field.getSimpleName().equals(component.getSimpleName())) {
-                    for (AnnotationMirror annotation : field.getAnnotationMirrors()) {
+                    for (AnnotationMirror annotation : AnnotationSupport.annotationsOf(field)) {
                         onField.add(AnnotationSupport.nameOf(annotation));
                     }
                 }
             }
-            for (AnnotationMirror annotation : method.getAnnotationMirrors()) {
+            for (AnnotationMirror annotation : AnnotationSupport.annotationsOf(method)) {
                 if (!onField.contains(AnnotationSupport.nameOf(annotation))) {
                     return false;
                 }

@@ -32,6 +32,7 @@ import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.WildcardType;
 import javax.lang.model.util.ElementFilter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -93,9 +94,27 @@ final class AnnotationSupport {
         return first instanceof AnnotationMirror nested && isConstraint(nested);
     }
 
+    /**
+     * The annotations of a declaration, plus those written on its type and not on the declaration
+     * itself. In {@code java.lang.@NotBlank String s}, {@code String @NotEmpty [] a} or
+     * {@code Outer.@NotNull Inner i} the constraint is on the type only, so
+     * {@code getAnnotationMirrors()} alone would miss it. The type of a method is its return type.
+     * Annotations inside the type, such as {@code List<@NotBlank String>}, are not included.
+     */
+    static List<AnnotationMirror> annotationsOf(Element element) {
+        TypeMirror type = element instanceof ExecutableElement method ? method.getReturnType() : element.asType();
+        List<AnnotationMirror> result = new ArrayList<>(element.getAnnotationMirrors());
+        for (AnnotationMirror annotation : type.getAnnotationMirrors()) {
+            if (result.stream().noneMatch(declared -> nameOf(declared).equals(nameOf(annotation)))) {
+                result.add(annotation);
+            }
+        }
+        return result;
+    }
+
     /** True when the element carries a constraint, a repeated-constraint container or {@code @Valid}. */
     boolean hasConstraintOrValid(Element element) {
-        for (AnnotationMirror annotation : element.getAnnotationMirrors()) {
+        for (AnnotationMirror annotation : annotationsOf(element)) {
             if (isValid(annotation) || isConstraint(annotation) || isConstraintContainer(annotation)) {
                 return true;
             }
